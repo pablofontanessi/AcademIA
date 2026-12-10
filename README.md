@@ -88,7 +88,8 @@ Cada ciclo sin cambios solo hace dos consultas y compara tamaño y fecha de unos
 ```
 Academia.slnx
 src/Academia.Domain          Entidades (Proyecto, Documento, Pagina, Chunk, Corrida) y enums
-src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia+hash, bloqueo
+src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia+hash, bloqueo;
+                             Extraccion/ con la lectura y limpieza de PDF del Paso 2
 src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
@@ -170,11 +171,80 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 | Paso | Descripción | Estado |
 |------|-------------|--------|
 | 0 | Esqueleto, modelo de datos y migración | Hecho |
-| 1 | Sincronización con MySQL, detección de cambios, copia, corridas | Hecho (probado con pruebas unitarias; falta probarlo contra bases reales) |
-| 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | Pendiente |
+| 1 | Sincronización con MySQL, detección de cambios, copia, corridas | Hecho. Probado contra las bases reales: 73 nuevos en la primera corrida, 73 sin cambios en la segunda |
+| 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | En curso (ver abajo) |
 | 3 | Chunking (~400 tokens, solapamiento 60-80, encabezado de contexto) + ficha por proyecto | Pendiente |
 | 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Pendiente |
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Pendiente |
 | 6 | Reporte de corridas | Parcial (tablas y log hechos en el Paso 1) |
 | 7 | Integración con PostgreSQL/MySQL reales y piloto | Pendiente |
 | 8 | Instalación y publicación en el servidor | Pendiente |
+
+## Paso 2: extracción de texto (en curso)
+
+Código en `src/Academia.Ingestion/Extraccion/`. Todavía no está conectado a la corrida: por ahora solo se usa en el
+modo de revisión, que lee las copias de `CarpetaDatos\documentos` y escribe un reporte para revisarlo a mano.
+
+```bat
+Academia.Ingestor.exe --revisar-extraccion
+Academia.Ingestor.exe --revisar-extraccion --Revision:Filtro=451
+```
+
+Deja en `CarpetaDatos\revision\` un `.txt` por PDF, con los bloques etiquetados por página
+(`[TITULO n]`, `[INDICE]`, `[BIBLIO]`), y un `resumen.csv` con páginas, títulos, idioma y advertencias.
+
+### Qué hace, paso a paso
+
+1. **`ExtractorPdfPig`** abre el PDF en modo tolerante y descarta el texto que está sobre imágenes (sellos, logos).
+   Agrupa letras en palabras (vecino más cercano), palabras en bloques (Docstrum) y ordena los bloques en orden de
+   lectura. Por cada línea guarda el texto, el tamaño de fuente, si está en negrita y su posición vertical.
+2. **`LimpiadorPaginas`**:
+   - Quita encabezados y pies que se repiten en al menos el 30% de las páginas (comparando con los dígitos
+     reemplazados) y los números de página de los márgenes.
+   - Calcula el tamaño del cuerpo como el tamaño de fuente más usado.
+   - Descarta los rótulos chicos de gráficos y las viñetas sueltas.
+   - Marca las páginas de índice (títulos de índice, líneas que terminan en número o con puntos guía).
+   - Clasifica cada bloque como título (con nivel), texto, índice o bibliografía. La bibliografía va desde su título
+     hasta un anexo o el siguiente título del mismo nivel.
+   - En páginas tipo formulario (CV, fichas, tablas), donde muchas celdas cortas en negrita parecen títulos, esos
+     títulos "débiles" se tratan como texto.
+   - Evalúa la calidad: páginas vacías, poco texto, caracteres raros o mojibake, letras separadas, palabras pegadas.
+3. **`NormalizadorTexto`**: ligaduras, espacios raros, caracteres invisibles, NFC y unión de palabras cortadas con
+   guion al final de línea.
+4. **`DetectorIdioma`**: español o inglés, contando palabras funcionales.
+5. **`RevisionExtraccion`**: genera el reporte de revisión.
+
+### Resultados de la primera revisión (73 informes finales)
+
+- 4.143 páginas en 55 s, sin errores ni advertencias de calidad. Todos en español.
+- 103 páginas vacías, en general portadas con imagen o separadores.
+- 13 documentos con índice, 45 con bibliografía y 53 con encabezados o pies eliminados.
+- Problema detectado: se marcaban como títulos celdas de formularios (CV en 416), números de tablas (293, 363) y
+  líneas de diálogo de entrevistas (431, "Federico: ..."). Ya está corregido en el código, pero falta comparar los
+  resultados.
+
+### Pendientes del Paso 2
+
+- [ ] Comparar el `resumen.csv` nuevo con el anterior: deberían bajar los títulos en 416, 293, 431 y 363 sin
+      perder títulos reales.
+- [ ] Revisar los documentos sin títulos detectados (330, 296, 300) y las páginas vacías de 294 y 332.
+- [ ] Pruebas unitarias: `LimpiadorPaginas` con páginas sintéticas, `NormalizadorTexto`, `DetectorIdioma` y un PDF
+      generado con `PdfDocumentBuilder`.
+- [ ] Decidir qué hacer con los PDF escaneados (sin texto): marcarlos con error "sin texto" y dejar el OCR fuera
+      del piloto.
+- [ ] Conectar la extracción con la indexación (se guarda en el Paso 5, junto con las páginas y los chunks).
+
+## Pendientes generales
+
+- [ ] **Push de la rama `fase1/ingesta`:** GitHub lo rechazó porque Git Credential Manager tiene guardada la
+      cuenta `pablofontanessi-ices`, que no tiene permiso sobre `pablofontanessi/AcademIA`. Hay que iniciar sesión con
+      la cuenta dueña del repo o agregar esa cuenta como colaboradora.
+- [ ] Paso 3: chunking por sección usando los títulos del Paso 2, excluyendo índice y bibliografía, y descartando
+      chunks que sean solo números de tablas. Ficha por proyecto (título, resumen, equipo, carrera), también para los
+      62 proyectos sin informe final.
+- [ ] Paso 4: embeddings BGE-M3 en ONNX (CPU), medir el tiempo de los 73 documentos en la PC de la demo.
+- [ ] Paso 5: indexación transaccional `pendiente` → `indexado`, que guarde páginas y chunks y conecte el disparo.
+- [ ] Paso 6: reporte de corridas.
+- [ ] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso CU-01 a CU-08.
+- [ ] Paso 8: instalación en la PC de la demo (bases como servicio, ingestor programado o en vigilancia).
+- [ ] Decidir si `Context/` (documentos de contexto) se versiona en el repo.

@@ -2,6 +2,7 @@
 using Academia.Infrastructure;
 using Academia.Infrastructure.Persistencia;
 using Academia.Ingestion;
+using Academia.Ingestion.Extraccion;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,13 +15,16 @@ using Serilog;
 //   Academia.Ingestor.exe              una corrida y termina (codigo de salida 0/1/2/3)
 //   Academia.Ingestor.exe --vigilar    corre cada Ingesta:IntervaloVigilanciaSegundos hasta Ctrl+C
 //   Academia.Ingestor.exe --migrar     crea/actualiza el esquema en PostgreSQL y termina
+//   Academia.Ingestor.exe --revisar-extraccion [--Revision:Filtro=texto]
+//                                      extrae las copias de los PDF a CarpetaDatos\revision (.txt + resumen.csv)
 // Cualquier valor de appsettings.json se puede pasar como --Seccion:Clave=valor
 // o como variable de entorno Seccion__Clave (ej. ConnectionStrings__Indice).
 
 var vigilar = args.Contains("--vigilar", StringComparer.OrdinalIgnoreCase);
 var migrar = args.Contains("--migrar", StringComparer.OrdinalIgnoreCase);
-var argsConfig = args.Where(a => !a.Equals("--vigilar", StringComparison.OrdinalIgnoreCase)
-                              && !a.Equals("--migrar", StringComparison.OrdinalIgnoreCase)).ToArray();
+var revisarExtraccion = args.Contains("--revisar-extraccion", StringComparer.OrdinalIgnoreCase);
+string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion"];
+var argsConfig = args.Where(a => !modos.Contains(a, StringComparer.OrdinalIgnoreCase)).ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -44,6 +48,8 @@ builder.Services.Configure<OpcionesIngesta>(builder.Configuration.GetSection(Opc
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IRunLock>(sp => new FileRunLock(sp.GetRequiredService<IOptions<OpcionesIngesta>>().Value.RutaBloqueo));
 builder.Services.AddScoped<IngestionRunner>();
+builder.Services.AddSingleton<IExtractorTexto, ExtractorPdfPig>();
+builder.Services.AddSingleton<RevisionExtraccion>();
 
 try
 {
@@ -68,6 +74,16 @@ try
         await db.Database.MigrateAsync();
         Log.Information("Esquema actualizado.");
         return (int)CodigoSalida.Ok;
+    }
+
+    if (revisarExtraccion)
+    {
+        // Control de calidad del Paso 2 sobre las copias internas; no usa la base.
+        var salida = Path.Combine(opcionesIngesta.CarpetaDatos, "revision");
+        var filtro = builder.Configuration["Revision:Filtro"];
+        var errores = host.Services.GetRequiredService<RevisionExtraccion>()
+            .Ejecutar(opcionesIngesta.CarpetaDocumentos, salida, filtro, CancellationToken.None);
+        return errores == 0 ? (int)CodigoSalida.Ok : (int)CodigoSalida.ConErrores;
     }
 
     var problemas = opcionesIngesta.Validar();
