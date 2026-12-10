@@ -1,0 +1,126 @@
+﻿using Academia.Domain;
+using Academia.Infrastructure;
+using Academia.Infrastructure.Persistencia;
+using Academia.Ingestion;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Serilog;
+
+// AcademIA - Ingestor (Fase 1).
+//   Academia.Ingestor.exe              una corrida y termina (codigo de salida 0/1/2/3)
+//   Academia.Ingestor.exe --vigilar    corre cada Ingesta:IntervaloVigilanciaSegundos hasta Ctrl+C
+//   Academia.Ingestor.exe --migrar     crea/actualiza el esquema en PostgreSQL y termina
+// Cualquier valor de appsettings.json se puede pasar como --Seccion:Clave=valor
+// o como variable de entorno Seccion__Clave (ej. ConnectionStrings__Indice).
+
+var vigilar = args.Contains("--vigilar", StringComparer.OrdinalIgnoreCase);
+var migrar = args.Contains("--migrar", StringComparer.OrdinalIgnoreCase);
+var argsConfig = args.Where(a => !a.Equals("--vigilar", StringComparison.OrdinalIgnoreCase)
+                              && !a.Equals("--migrar", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = argsConfig,
+    ContentRootPath = AppContext.BaseDirectory
+});
+
+var opcionesIngesta = builder.Configuration.GetSection(OpcionesIngesta.Seccion).Get<OpcionesIngesta>() ?? new OpcionesIngesta();
+
+Log.Logger = new LoggerConfiguration()
+    .ReadFrom.Configuration(builder.Configuration)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(outputTemplate: "{Timestamp:HH:mm:ss} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
+    .WriteTo.File(Path.Combine(opcionesIngesta.CarpetaLogs, "ingesta-.log"),
+        rollingInterval: RollingInterval.Day, retainedFileCountLimit: 60,
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
+    .CreateLogger();
+
+builder.Services.AddSerilog();
+builder.Services.Configure<OpcionesIngesta>(builder.Configuration.GetSection(OpcionesIngesta.Seccion));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IRunLock>(sp => new FileRunLock(sp.GetRequiredService<IOptions<OpcionesIngesta>>().Value.RutaBloqueo));
+builder.Services.AddScoped<IngestionRunner>();
+
+try
+{
+    builder.Services.AgregarInfraestructura(builder.Configuration);
+}
+catch (InvalidOperationException e)
+{
+    Log.Error("Configuracion invalida: {Mensaje}", e.Message);
+    await Log.CloseAndFlushAsync();
+    return (int)CodigoSalida.Fallida;
+}
+
+using var host = builder.Build();
+
+try
+{
+    if (migrar)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AcademiaDbContext>();
+        Log.Information("Aplicando migraciones en PostgreSQL...");
+        await db.Database.MigrateAsync();
+        Log.Information("Esquema actualizado.");
+        return (int)CodigoSalida.Ok;
+    }
+
+    var problemas = opcionesIngesta.Validar();
+    if (problemas.Count > 0)
+    {
+        foreach (var p in problemas) Log.Error("Configuracion invalida: {Problema}", p);
+        return (int)CodigoSalida.Fallida;
+    }
+
+    using var cts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        Log.Information("Deteniendo... (se termina el archivo en curso)");
+        cts.Cancel();
+    };
+
+    if (!vigilar)
+    {
+        var r = await EjecutarCorridaAsync(host.Services, ModoCorrida.Manual, cts.Token);
+        return (int)r.Codigo;
+    }
+
+    Log.Information("Modo vigilancia: se consulta el sistema cada {Segundos} s. Ctrl+C para salir.", opcionesIngesta.IntervaloVigilanciaSegundos);
+    var intervalo = TimeSpan.FromSeconds(opcionesIngesta.IntervaloVigilanciaSegundos);
+    while (!cts.IsCancellationRequested)
+    {
+        try
+        {
+            await EjecutarCorridaAsync(host.Services, ModoCorrida.Vigilancia, cts.Token);
+            await Task.Delay(intervalo, cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            break;
+        }
+    }
+    return (int)CodigoSalida.Ok;
+}
+catch (Exception e)
+{
+    Log.Fatal(e, "Fallo inesperado del ingestor.");
+    return (int)CodigoSalida.Fallida;
+}
+finally
+{
+    await Log.CloseAndFlushAsync();
+}
+
+// Un scope (y un DbContext) nuevo por corrida, para no acumular entidades en modo vigilancia.
+static async Task<ResultadoEjecucion> EjecutarCorridaAsync(IServiceProvider servicios, ModoCorrida modo, CancellationToken ct)
+{
+    await using var scope = servicios.CreateAsyncScope();
+    var runner = scope.ServiceProvider.GetRequiredService<IngestionRunner>();
+    return await runner.EjecutarAsync(modo, ct);
+}

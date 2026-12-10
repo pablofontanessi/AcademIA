@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+publish/
+
+# Configuracion local con secretos
+appsettings.*.local.json
+
+# Sistema PHP de referencia: PDFs (221 MB) y base con datos personales. No se versiona.
+Proyecto UCSE/

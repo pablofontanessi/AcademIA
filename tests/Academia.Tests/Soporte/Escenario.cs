@@ -1,0 +1,130 @@
+using System.Security.Cryptography;
+using System.Text;
+using Academia.Domain;
+using Academia.Ingestion;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Academia.Tests.Soporte;
+
+/// <summary>Sitio PHP simulado (carpeta investigacion/pdf) + carpeta de datos + fuente y repositorio en memoria.</summary>
+public sealed class Escenario : IDisposable
+{
+    private readonly string _base = Path.Combine(Path.GetTempPath(), "academia-tests", Guid.NewGuid().ToString("N"));
+
+    public Escenario()
+    {
+        Directory.CreateDirectory(CarpetaPdf);
+        Directory.CreateDirectory(Datos);
+        Fuente.Proyectos.Add(new Proyecto { IdInv = 10, Titulo = "Proyecto diez" });
+        Fuente.Proyectos.Add(new Proyecto { IdInv = 20, Titulo = "Proyecto veinte" });
+    }
+
+    public string RaizSitio => Path.Combine(_base, "investigacion");
+    public string CarpetaPdf => Path.Combine(RaizSitio, "pdf");
+    public string Datos => Path.Combine(_base, "datos");
+
+    public FuenteFalsa Fuente { get; } = new();
+    public RepositorioFalso Repo { get; } = new();
+    public RelojFijo Reloj { get; } = new(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
+    public IRunLock? Bloqueo { get; set; }
+
+    public OpcionesIngesta Opciones => new()
+    {
+        RaizSitio = RaizSitio,
+        CarpetaDatos = Datos,
+        SegundosEstabilidadArchivo = 10
+    };
+
+    public IngestionRunner Runner() => new(Fuente, Repo, Bloqueo ?? new FileRunLock(Opciones.RutaBloqueo),
+        Options.Create(Opciones), Reloj, NullLogger<IngestionRunner>.Instance);
+
+    public Task<ResultadoEjecucion> CorrerAsync(ModoCorrida modo = ModoCorrida.Manual) =>
+        Runner().EjecutarAsync(modo, CancellationToken.None);
+
+    /// <summary>Escribe un PDF en el sitio con fecha "hace una hora" (estable) y devuelve la ruta tal como la guarda MySQL.</summary>
+    public string EscribirPdf(string nombre, string contenido, TimeSpan? antiguedad = null)
+    {
+        var ruta = Path.Combine(CarpetaPdf, nombre);
+        File.WriteAllText(ruta, contenido);
+        File.SetLastWriteTimeUtc(ruta, Reloj.GetUtcNow().UtcDateTime - (antiguedad ?? TimeSpan.FromHours(1)));
+        return "/pdf/" + nombre;
+    }
+
+    public void Actividad(int idAct, string rutaPdf, int idInv = 10, string tipo = "FINALIZACION") =>
+        Fuente.Actividades.Add(new ActividadOrigen(idAct, idInv, tipo, new DateOnly(2025, 12, 1), rutaPdf));
+
+    public static string Sha256(string contenido) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(contenido)));
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_base, recursive: true); } catch (IOException) { }
+    }
+}
+
+public sealed class RelojFijo(DateTimeOffset inicio) : TimeProvider
+{
+    public DateTimeOffset Ahora { get; set; } = inicio;
+    public override DateTimeOffset GetUtcNow() => Ahora;
+    public void Avanzar(TimeSpan t) => Ahora += t;
+}
+
+public sealed class FuenteFalsa : IFuenteInvestigaciones
+{
+    public List<Proyecto> Proyectos { get; } = [];
+    public List<ActividadOrigen> Actividades { get; } = [];
+    public List<IReadOnlyCollection<string>> TiposPedidos { get; } = [];
+
+    public Task<DatosOrigen> LeerAsync(IReadOnlyCollection<string> tiposActividad, CancellationToken ct)
+    {
+        TiposPedidos.Add(tiposActividad);
+        // Copias nuevas en cada lectura, como haria la base.
+        var proyectos = Proyectos.Select(p => new Proyecto { IdInv = p.IdInv, Titulo = p.Titulo }).ToList();
+        return Task.FromResult(new DatosOrigen(proyectos, Actividades.ToList()));
+    }
+}
+
+public sealed class RepositorioFalso : IRepositorioIndice
+{
+    public Dictionary<int, Proyecto> Proyectos { get; } = [];
+    public Dictionary<int, Documento> Documentos { get; } = [];
+    public List<Corrida> Corridas { get; } = [];
+    public List<Guid> ContenidoBorrado { get; } = [];
+    public int Guardados { get; private set; }
+
+    public Task SincronizarProyectosAsync(IReadOnlyList<Proyecto> proyectos, DateTime ahoraUtc, CancellationToken ct)
+    {
+        foreach (var p in proyectos)
+        {
+            if (Proyectos.TryGetValue(p.IdInv, out var actual)) actual.ActualizarDesde(p);
+            else Proyectos[p.IdInv] = p;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<Dictionary<int, Documento>> CargarDocumentosAsync(CancellationToken ct) =>
+        Task.FromResult(Documentos.Values.ToDictionary(d => d.IdAct));
+
+    public Task GuardarDocumentoAsync(Documento documento, bool borrarContenidoIndexado, CancellationToken ct)
+    {
+        if (!Proyectos.ContainsKey(documento.IdInv))
+            throw new InvalidOperationException($"FK: no existe el proyecto {documento.IdInv}");
+        Documentos[documento.IdAct] = documento;
+        if (borrarContenidoIndexado) ContenidoBorrado.Add(documento.DocumentoId);
+        Guardados++;
+        return Task.CompletedTask;
+    }
+
+    public Task GuardarCorridaAsync(Corrida corrida, CancellationToken ct)
+    {
+        Corridas.Add(corrida);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Bloqueo que simula otra corrida en curso.</summary>
+public sealed class BloqueoOcupado : IRunLock
+{
+    public IDisposable? IntentarAdquirir() => null;
+}

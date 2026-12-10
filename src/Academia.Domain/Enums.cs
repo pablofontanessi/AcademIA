@@ -1,0 +1,45 @@
+namespace Academia.Domain;
+
+/// <summary>Estado de un documento dentro del indice.</summary>
+public enum EstadoDocumento
+{
+    /// <summary>Copiado y registrado; listo para parsing, chunking e indexacion (pasos 2 a 5).</summary>
+    Pendiente,
+    /// <summary>Paginas y chunks con embeddings cargados. Es el unico estado consultable por el chat.</summary>
+    Indexado,
+    /// <summary>Fallo en algun paso; ver <see cref="Documento.Motivo"/>. Se reintenta en la proxima corrida.</summary>
+    Error,
+    /// <summary>Mismo contenido (hash) que otro documento; no se indexa dos veces.</summary>
+    Duplicado,
+    /// <summary>La actividad ya no existe o dejo de ser indexable; sus paginas y chunks se borraron.</summary>
+    Baja
+}
+
+/// <summary>Resultado de procesar una actividad en una corrida.</summary>
+public enum ResultadoArchivo
+{
+    Nuevo,
+    Modificado,
+    Reactivado,
+    SinCambios,
+    Duplicado,
+    Baja,
+    /// <summary>El archivo se esta escribiendo; se reintenta en la proxima corrida.</summary>
+    EnUso,
+    /// <summary>Extension no soportada en el piloto (.doc/.docx).</summary>
+    Ignorado,
+    Error
+}
+
+public enum EstadoCorrida
+{
+    Ok,
+    ConErrores,
+    Fallida
+}
+
+public enum ModoCorrida
+{
+    Manual,
+    Vigilancia
+}
