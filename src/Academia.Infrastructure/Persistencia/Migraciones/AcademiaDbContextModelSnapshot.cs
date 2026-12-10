@@ -312,6 +312,10 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("text")
                         .HasColumnName("ruta_pdf_sitio");
 
+                    b.Property<string>("RutaPublica")
+                        .HasColumnType("text")
+                        .HasColumnName("ruta_publica");
+
                     b.Property<long>("TamanoBytes")
                         .HasColumnType("bigint")
                         .HasColumnName("tamano_bytes");

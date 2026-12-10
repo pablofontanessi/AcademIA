@@ -189,15 +189,18 @@ public sealed class IngestionRunner(
 
         var info = new FileInfo(ruta);
         var fechaOrigen = TruncarAMicrosegundos(info.LastWriteTimeUtc);
+        var rutaPublica = "/" + Path.GetRelativePath(_op.RaizSitio, ruta).Replace('\\', '/');
 
         // Camino rapido: mismo archivo, mismo tamano y fecha -> sin cambios, sin leer el PDF.
         if (existente is not null && SinCambiosAparentes(existente, act, info.Length, fechaOrigen, documentos))
         {
             // La fecha, el tipo o el proyecto de la actividad pueden cambiar sin que cambie el archivo.
-            var cambioActividad = existente.IdInv != act.IdInv || existente.TipoActividad != act.TipoActividad || existente.FechaActividad != act.Fecha;
+            var cambioActividad = existente.IdInv != act.IdInv || existente.TipoActividad != act.TipoActividad
+                || existente.FechaActividad != act.Fecha || existente.RutaPublica != rutaPublica;
             if (cambioActividad)
             {
                 ActualizarDatosActividad(existente, act, nombre);
+                existente.RutaPublica = rutaPublica;
                 existente.FechaActualizacion = Ahora();
                 await repositorio.GuardarDocumentoAsync(existente, false, ct);
             }
@@ -221,7 +224,7 @@ public sealed class IngestionRunner(
 
         try
         {
-            return await RegistrarCopiaAsync(act, existente, documentos, nombre, copia, fechaOrigen, ct);
+            return await RegistrarCopiaAsync(act, existente, documentos, nombre, rutaPublica, copia, fechaOrigen, ct);
         }
         finally
         {
@@ -230,7 +233,7 @@ public sealed class IngestionRunner(
     }
 
     private async Task<Resultado> RegistrarCopiaAsync(ActividadOrigen act, Documento? existente, Dictionary<int, Documento> documentos,
-        string nombre, ResultadoCopia copia, DateTime fechaOrigen, CancellationToken ct)
+        string nombre, string rutaPublica, ResultadoCopia copia, DateTime fechaOrigen, CancellationToken ct)
     {
         var ahora = Ahora();
 
@@ -238,6 +241,7 @@ public sealed class IngestionRunner(
         if (existente is { TieneContenidoPropio: true } && existente.HashSha256 == copia.HashSha256 && File.Exists(existente.RutaCopia))
         {
             ActualizarDatosActividad(existente, act, nombre);
+            existente.RutaPublica = rutaPublica;
             existente.TamanoBytes = copia.TamanoBytes;
             existente.FechaModificacionOrigen = fechaOrigen;
             existente.FechaActualizacion = ahora;
@@ -255,6 +259,7 @@ public sealed class IngestionRunner(
         var hashAnterior = existente?.HashSha256;
 
         ActualizarDatosActividad(doc, act, nombre);
+        doc.RutaPublica = rutaPublica;
         doc.TamanoBytes = copia.TamanoBytes;
         doc.FechaModificacionOrigen = fechaOrigen;
         doc.FechaActualizacion = ahora;

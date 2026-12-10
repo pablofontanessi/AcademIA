@@ -24,6 +24,13 @@ public class Documento
     public string RutaPdfSitio { get; set; } = "";
     public string NombreArchivo { get; set; } = "";
 
+    /// <summary>
+    /// Ruta real del archivo dentro del sitio (ej. <c>/pdf/Formulario INICIACIÃ“N.pdf</c>). Puede diferir de
+    /// <see cref="RutaPdfSitio"/> cuando el nombre en disco tiene otra codificacion. Es la que se usa para el enlace:
+    /// ver <see cref="EnlacesPdf"/>.
+    /// </summary>
+    public string? RutaPublica { get; set; }
+
     /// <summary>Ruta de la copia interna que usan los pasos de procesamiento. Null si no hay copia (duplicado, baja, error).</summary>
     public string? RutaCopia { get; set; }
 

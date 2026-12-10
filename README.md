@@ -23,7 +23,24 @@ investigacion/pdf/*.pdf      --lectura-->       el SHA-256                     c
 - **Qué se indexa:** solo los archivos de actividades `FINALIZACION` (informes finales), es decir uno por proyecto. Se puede configurar.
 - **Los PDF no se mueven:** el visor sigue usando `investigacion/pdf/...`. El ingestor trabaja sobre una copia en su propia carpeta (`CarpetaDatos\documentos`).
 - **Identidad del documento:** `actividades.id_act`. El hash sirve para detectar cambios y duplicados (hay PDFs idénticos subidos con distinto nombre).
-- **Enlace para citas (Fases 2/3):** `http://<servidor>/investigacion` + `documentos.ruta_pdf_sitio` + `#page=N`.
+- **Enlace para citas (Fases 2/3):** URL base `http://localhost/investigacion` + `documentos.ruta_publica` + `#page=N`
+  (ver `EnlacesPdf`). `ruta_publica` es el nombre real del archivo en disco, que puede diferir del de la base por codificación.
+- **Proyectos sin informe final:** en el Paso 3 se indexará además una *ficha* por proyecto (título, resumen, palabras
+  clave, carrera, director), para que el chat pueda decir "existe una investigación sobre X, todavía en curso".
+- **Actividades mal clasificadas** (por ejemplo, un informe final cargado como AVANCES): quedan afuera; se corrigen en el sistema.
+- **Calidad de metadatos** (copia del 30/11/2026): de 135 proyectos, 132 tienen resumen, 112 tienen equipo cargado y
+  solo 18 tienen director. La tabla `palabras_claves` está vacía. Para CU-02, el filtro por "autor" debe usar
+  `integrantes` además de `director`, y la temática sale de la búsqueda semántica, no de palabras clave.
+
+### Casos de uso cubiertos (planilla *Casos de uso.xlsx*)
+
+| CU | Cómo lo soporta la Fase 1 |
+|----|---------------------------|
+| CU-01, CU-03, CU-05 Buscar, consultar, recomendar | chunks con embedding (HNSW) + `tsv` para búsqueda híbrida; fichas de proyecto (Paso 3) |
+| CU-02 Filtrar | `proyectos`: carreras, tipo, convocatoria, fechas, director, integrantes, palabras clave |
+| CU-04 Resumir una investigación | `paginas` guarda el texto completo por página |
+| CU-06 Acceder a la fuente | `EnlacesPdf` → PDF del sitio en la página citada |
+| CU-07, CU-08 Incorporar, actualizar o retirar | El admin sigue usando el sitio PHP; el ingestor detecta altas, reemplazos y bajas |
 
 ## Paso 1: qué hace cada corrida
 
@@ -88,6 +105,25 @@ db/esquema-inicial.sql       Script SQL idempotente generado desde la migración
   GRANT SELECT ON investiga.* TO 'academia_lectura'@'localhost';
   ```
 
+### Entorno de desarrollo y demo (sin administrador)
+
+`herramientas/entorno-dev/instalar-entorno-dev.ps1` instala en `C:\AcademIA`, en modo portable y sin servicios:
+
+- PostgreSQL 16 + pgvector 0.8, desde conda-forge con micromamba. pgvector no publica binarios oficiales para Windows y compilarlo requiere las herramientas de C++ de Visual Studio. conda-forge solo lo compila para Windows contra PostgreSQL 16, que tiene soporte hasta noviembre de 2028.
+- MariaDB 11.4 LTS, desde el zip oficial, verificando su SHA-256.
+
+Además carga la copia `investiga_20261130.sql`, crea el usuario MySQL de solo lectura y deja las cadenas de conexión en variables de entorno del usuario.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\instalar-entorno-dev.ps1
+powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\iniciar-bases.ps1   # tras reiniciar la PC
+powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\detener-bases.ps1
+```
+
+Las bases corren como procesos del usuario, no como servicios. Para instalarlas como servicio de Windows hacen falta
+permisos de administrador (Paso 8). El servidor original de la base es MySQL 5.5: hay que confirmar la compatibilidad
+del conector en el piloto (Paso 7).
+
 ## Configuración (`src/Academia.Ingestor/appsettings.json`)
 
 | Clave | Descripción |
@@ -136,7 +172,7 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 | 0 | Esqueleto, modelo de datos y migración | Hecho |
 | 1 | Sincronización con MySQL, detección de cambios, copia, corridas | Hecho (probado con pruebas unitarias; falta probarlo contra bases reales) |
 | 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | Pendiente |
-| 3 | Chunking (~400 tokens, solapamiento 60-80, encabezado de contexto) | Pendiente |
+| 3 | Chunking (~400 tokens, solapamiento 60-80, encabezado de contexto) + ficha por proyecto | Pendiente |
 | 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Pendiente |
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Pendiente |
 | 6 | Reporte de corridas | Parcial (tablas y log hechos en el Paso 1) |

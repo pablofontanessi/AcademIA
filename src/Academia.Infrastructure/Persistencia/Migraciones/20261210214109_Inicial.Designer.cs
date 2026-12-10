@@ -14,7 +14,7 @@ using Pgvector;
 namespace Academia.Infrastructure.Persistencia.Migraciones
 {
     [DbContext(typeof(AcademiaDbContext))]
-    [Migration("20261210212902_Inicial")]
+    [Migration("20261210214109_Inicial")]
     partial class Inicial
     {
         /// <inheritdoc />
@@ -314,6 +314,10 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("ruta_pdf_sitio");
+
+                    b.Property<string>("RutaPublica")
+                        .HasColumnType("text")
+                        .HasColumnName("ruta_publica");
 
                     b.Property<long>("TamanoBytes")
                         .HasColumnType("bigint")

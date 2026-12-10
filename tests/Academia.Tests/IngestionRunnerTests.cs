@@ -37,6 +37,28 @@ public class IngestionRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task La_ruta_publica_usa_el_nombre_real_del_archivo_en_disco()
+    {
+        _e.EscribirPdf("Informe INICIACIÃ“N.pdf", "x"); // en disco con mojibake
+        _e.Actividad(100, "/pdf/Informe INICIACIÓN.pdf"); // en la base, bien escrito
+
+        await _e.CorrerAsync();
+
+        var doc = _e.Repo.Documentos[100];
+        Assert.Equal("/pdf/Informe INICIACIÓN.pdf", doc.RutaPdfSitio);
+        Assert.Equal("/pdf/Informe INICIACIÃ“N.pdf", doc.RutaPublica);
+        Assert.Equal("http://localhost/investigacion/pdf/Informe%20INICIACI%C3%83%E2%80%9CN.pdf#page=3",
+            EnlacesPdf.Construir(EnlacesPdf.UrlBasePorDefecto, doc, 3));
+    }
+
+    [Theory]
+    [InlineData("/pdf/Informe Final.pdf", 12, "http://localhost/investigacion/pdf/Informe%20Final.pdf#page=12")]
+    [InlineData("/pdf/a.pdf", null, "http://localhost/investigacion/pdf/a.pdf")]
+    [InlineData("pdf\\Gestión #1.pdf", 1, "http://localhost/investigacion/pdf/Gesti%C3%B3n%20%231.pdf#page=1")]
+    public void Enlace_al_pdf_con_pagina(string ruta, int? pagina, string esperado) =>
+        Assert.Equal(esperado, EnlacesPdf.Construir("http://localhost/investigacion/", ruta, pagina));
+
+    [Fact]
     public async Task Segunda_corrida_sin_cambios_no_relee_ni_registra_novedades()
     {
         _e.Actividad(100, _e.EscribirPdf("a.pdf", "A"));

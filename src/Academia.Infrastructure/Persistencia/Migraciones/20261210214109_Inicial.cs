@@ -115,6 +115,7 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                     fecha_actividad = table.Column<DateOnly>(type: "date", nullable: true),
                     ruta_pdf_sitio = table.Column<string>(type: "text", nullable: false),
                     nombre_archivo = table.Column<string>(type: "text", nullable: false),
+                    ruta_publica = table.Column<string>(type: "text", nullable: true),
                     ruta_copia = table.Column<string>(type: "text", nullable: true),
                     tamano_bytes = table.Column<long>(type: "bigint", nullable: false),
                     fecha_modificacion_origen = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
