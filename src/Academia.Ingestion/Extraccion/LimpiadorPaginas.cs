@@ -20,6 +20,8 @@ public static partial class LimpiadorPaginas
     public const int MinimoCaracteresPagina = 30;
     private const double ZonaSuperior = 0.12;
     private const double ZonaInferior = 0.88;
+    private const double ZonaAmpliaSuperior = 0.25;
+    private const double ZonaAmpliaInferior = 0.75;
 
     public static DocumentoExtraido Procesar(IReadOnlyList<PaginaCruda> paginas)
     {
@@ -41,9 +43,8 @@ public static partial class LimpiadorPaginas
             anteriorFueIndice = esIndice;
 
             var candidatos = new List<(TipoBloque Tipo, string Texto, int Nivel, bool Debil)>();
-            foreach (var grupo in lineas.GroupBy(l => l.Bloque))
+            foreach (var ls in lineas.GroupBy(l => l.Bloque).SelectMany(g => SepararEncabezado(g.ToList())))
             {
-                var ls = grupo.ToList();
                 var texto = NormalizadorTexto.Normalizar(NormalizadorTexto.UnirLineas(ls.Select(l => l.Texto)));
                 if (!texto.Any(char.IsLetterOrDigit)) continue; // vinetas, rayas y simbolos sueltos
 
@@ -86,6 +87,11 @@ public static partial class LimpiadorPaginas
                         enBibliografia = false;
                     }
                 }
+                // "Anexo 1 A continuacion..." pegado al parrafo: no es titulo, pero tambien cierra la bibliografia.
+                else if (enBibliografia && InicioAnexo().IsMatch(texto))
+                {
+                    enBibliografia = false;
+                }
                 if (enBibliografia && tipo != TipoBloque.Indice) tipo = TipoBloque.Bibliografia;
 
                 bloques.Add(new Bloque(tipo, texto, nivel));
@@ -93,31 +99,55 @@ public static partial class LimpiadorPaginas
             extraidas.Add(new PaginaExtraida(pagina.Numero, bloques));
         }
 
+        extraidas = DegradarTitulosRepetidos(extraidas);
+        extraidas = EnmascaradorDatos.Enmascarar(extraidas, out var enmascarados);
+
         var contenido = string.Join("\n", extraidas.SelectMany(p => p.Bloques).Where(b => b.EsContenido).Select(b => b.Texto));
         var advertencias = EvaluarCalidad(extraidas, textoCrudo.ToString(), contenido);
         return new DocumentoExtraido(extraidas, DetectorIdioma.Detectar(contenido), tamCuerpo,
-            repetidos.OrderBy(r => r).ToList(), advertencias);
+            repetidos.Todos.OrderBy(r => r).ToList(), advertencias, enmascarados);
     }
 
     // ------------------------------------------------------------------ encabezados, pies y numeros de pagina
 
     private static bool EnZonaMarginal(LineaCruda l) => l.Arriba < ZonaSuperior || l.Abajo > ZonaInferior;
 
-    private static bool EsMarginal(LineaCruda l, HashSet<string> repetidos) =>
-        EnZonaMarginal(l) && (repetidos.Contains(Clave(l.Texto)) || NumeroPagina().IsMatch(l.Texto.Trim()));
+    private static bool EnZonaAmplia(LineaCruda l) => l.Arriba < ZonaAmpliaSuperior || l.Abajo > ZonaAmpliaInferior;
 
-    /// <summary>Lineas de los margenes que se repiten en al menos el 30% de las paginas (minimo 3).</summary>
-    private static HashSet<string> DetectarRepetidos(IReadOnlyList<PaginaCruda> paginas)
+    private static bool EsMarginal(LineaCruda l, Repetidos repetidos)
     {
-        if (paginas.Count < 4) return [];
-        var conteo = new Dictionary<string, int>();
-        foreach (var p in paginas)
+        var clave = Clave(l.Texto);
+        return (EnZonaMarginal(l) && (repetidos.Margen.Contains(clave) || NumeroPagina().IsMatch(l.Texto.Trim())))
+            || (EnZonaAmplia(l) && repetidos.Amplia.Contains(clave));
+    }
+
+    private sealed record Repetidos(HashSet<string> Margen, HashSet<string> Amplia)
+    {
+        public IEnumerable<string> Todos => Margen.Union(Amplia);
+    }
+
+    /// <summary>
+    /// Encabezados y pies: lineas de los margenes (12% superior e inferior) que se repiten en al menos el 30% de las
+    /// paginas, o lineas algo mas adentro (25%) que se repiten en al menos la mitad. Minimo 3 paginas.
+    /// </summary>
+    private static Repetidos DetectarRepetidos(IReadOnlyList<PaginaCruda> paginas)
+    {
+        if (paginas.Count < 4) return new([], []);
+        return new(
+            Contar(paginas, EnZonaMarginal, 0.3),
+            Contar(paginas, EnZonaAmplia, 0.5));
+
+        static HashSet<string> Contar(IReadOnlyList<PaginaCruda> paginas, Func<LineaCruda, bool> zona, double proporcion)
         {
-            foreach (var clave in p.Lineas.Where(EnZonaMarginal).Select(l => Clave(l.Texto)).Where(c => c.Length > 0).Distinct())
-                conteo[clave] = conteo.GetValueOrDefault(clave) + 1;
+            var conteo = new Dictionary<string, int>();
+            foreach (var p in paginas)
+            {
+                foreach (var clave in p.Lineas.Where(zona).Select(l => Clave(l.Texto)).Where(c => c.Length > 0).Distinct())
+                    conteo[clave] = conteo.GetValueOrDefault(clave) + 1;
+            }
+            var umbral = Math.Max(3, (int)Math.Ceiling(paginas.Count * proporcion));
+            return conteo.Where(kv => kv.Value >= umbral).Select(kv => kv.Key).ToHashSet();
         }
-        var umbral = Math.Max(3, (int)Math.Ceiling(paginas.Count * 0.3));
-        return conteo.Where(kv => kv.Value >= umbral).Select(kv => kv.Key).ToHashSet();
     }
 
     /// <summary>"Página 3 de 20" -> "página # de #": los numeros cambian de pagina en pagina.</summary>
@@ -126,6 +156,33 @@ public static partial class LimpiadorPaginas
 
     // ------------------------------------------------------------------ titulos
 
+    /// <summary>
+    /// A veces el analisis de bloques pega el titulo al parrafo que le sigue ("Resumen" + "Desde principios...").
+    /// Si las primeras lineas (hasta 3) estan en negrita o en letra mas grande que la siguiente, se separan.
+    /// </summary>
+    private static IEnumerable<List<LineaCruda>> SepararEncabezado(List<LineaCruda> lineas)
+    {
+        if (lineas.Count >= 2)
+        {
+            for (var k = 1; k <= Math.Min(3, lineas.Count - 1); k++)
+            {
+                var previa = lineas[k - 1];
+                var siguiente = lineas[k];
+                var cambia = (previa.Negrita && !siguiente.Negrita) || previa.TamanoFuente >= siguiente.TamanoFuente * 1.15;
+                var mismoEstilo = lineas.Take(k).All(l => l.Negrita == lineas[0].Negrita
+                                                          && Math.Abs(l.TamanoFuente - lineas[0].TamanoFuente) < 0.5);
+                if (!mismoEstilo) break;
+                if (cambia)
+                {
+                    yield return lineas.Take(k).ToList();
+                    yield return lineas.Skip(k).ToList();
+                    yield break;
+                }
+            }
+        }
+        yield return lineas;
+    }
+
     private static bool EsTitulo(List<LineaCruda> lineas, string texto, double tam, double tamCuerpo, int palabras,
         out int nivel, out bool debil)
     {
@@ -133,7 +190,9 @@ public static partial class LimpiadorPaginas
         debil = false;
         if (lineas.Count > 3 || palabras is 0 or > 20) return false;
         if (texto[^1] is '.' or ',' or ';' or '?') return false;
-        if (Hablante().IsMatch(texto)) return false; // "Federico: ..." (entrevistas transcriptas)
+        var tituloDeSeccion = PalabraClaveTitulo().IsMatch(texto) || TituloBibliografia().IsMatch(texto)
+            || TituloAnexo().IsMatch(texto);
+        if (!tituloDeSeccion && Hablante().IsMatch(texto)) return false; // "Federico: ..." (entrevistas transcriptas)
 
         // Un titulo tiene palabras: celdas numericas de tablas y graficos ("24% 100%", "0,90") no lo son.
         var letras = texto.Count(char.IsLetter);
@@ -149,12 +208,36 @@ public static partial class LimpiadorPaginas
         var porEstructura = grande || ((numerado.Success || palabraClave) && (negrita || mayusculas));
         var porFormato = (negrita || mayusculas) && palabras <= 12;
         if (!porEstructura && !porFormato) return false;
-        debil = !porEstructura && !palabraClave;
+        debil = !porEstructura && !tituloDeSeccion;
 
         nivel = numerado.Success && numerado.Groups["num"].Success
             ? numerado.Groups["num"].Value.TrimEnd('.').Split('.').Length
             : tam >= tamCuerpo * 1.5 ? 1 : grande ? 2 : 3;
         return true;
+    }
+
+    /// <summary>
+    /// Un titulo real casi nunca aparece 3 o mas veces en un documento: los que se repiten son rotulos de tablas o
+    /// graficos ("SI p valor", "Primas de seguro"). Se tratan como texto.
+    /// </summary>
+    private static List<PaginaExtraida> DegradarTitulosRepetidos(List<PaginaExtraida> paginas)
+    {
+        var repetidos = paginas.SelectMany(p => p.Bloques)
+            .Where(b => b.Tipo == TipoBloque.Titulo)
+            .GroupBy(b => Clave(b.Texto))
+            .Where(g => g.Count() >= 3)
+            .Select(g => g.Key)
+            .ToHashSet();
+        if (repetidos.Count == 0) return paginas;
+
+        return paginas.Select(p => p with
+        {
+            Bloques = p.Bloques
+                .Select(b => b.Tipo == TipoBloque.Titulo && repetidos.Contains(Clave(b.Texto))
+                    ? b with { Tipo = TipoBloque.Texto, Nivel = 0 }
+                    : b)
+                .ToList(),
+        }).ToList();
     }
 
     private static double ProporcionMayusculas(string texto)
@@ -250,7 +333,7 @@ public static partial class LimpiadorPaginas
     [GeneratedRegex(@"\d+")]
     private static partial Regex Digitos();
 
-    [GeneratedRegex(@"^\p{L}+( \p{L}+)?:(\s|$)")]
+    [GeneratedRegex(@"^\p{L}+( \p{L}+)?:\s+\S")]
     private static partial Regex Hablante();
 
     [GeneratedRegex(@"\s+")]
@@ -267,6 +350,9 @@ public static partial class LimpiadorPaginas
 
     [GeneratedRegex(@"^(\d+(\.\d+)*\.?\s*)?(anexos?|ap[eé]ndices?|annex|appendix)\b", RegexOptions.IgnoreCase)]
     private static partial Regex TituloAnexo();
+
+    [GeneratedRegex(@"^(anexo|ap[eé]ndice|annex|appendix)\s+([IVX]{1,4}|\d{1,2}|[A-Z])\b", RegexOptions.IgnoreCase)]
+    private static partial Regex InicioAnexo();
 
     [GeneratedRegex(@"^([ií]ndice( general| de (contenidos?|tablas|figuras|gr[aá]ficos|cuadros|ilustraciones))?|tabla de contenidos?|contenidos?|sumario|table of contents|contents)$", RegexOptions.IgnoreCase)]
     private static partial Regex TituloIndice();

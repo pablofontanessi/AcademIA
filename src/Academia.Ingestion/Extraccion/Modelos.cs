@@ -41,11 +41,29 @@ public sealed record DocumentoExtraido(
     string Idioma,
     double TamanoCuerpo,
     IReadOnlyList<string> EncabezadosEliminados,
-    IReadOnlyList<string> Advertencias)
+    IReadOnlyList<string> Advertencias,
+    int DatosEnmascarados = 0)
 {
+    public const string MotivoSinTexto =
+        "El PDF no tiene texto extraible (probablemente escaneado). Requiere OCR, que no esta incluido en el piloto.";
+
     /// <summary>True si la calidad del texto es dudosa: conviene revisarlo antes de confiar en las respuestas.</summary>
     public bool RequiereRevision => Advertencias.Count > 0;
     public int PaginasVacias => Paginas.Count(p => p.Caracteres < LimpiadorPaginas.MinimoCaracteresPagina);
+
+    /// <summary>
+    /// PDF escaneado o solo con imagenes: casi todas las paginas vacias o casi nada de texto en total.
+    /// No se indexa: el documento queda en estado error con <see cref="MotivoSinTexto"/>.
+    /// </summary>
+    public bool SinTexto =>
+        Paginas.Count == 0
+        || PaginasVacias >= Paginas.Count * 0.8
+        || Paginas.Sum(p => p.Caracteres) < MinimoCaracteresDocumento;
+
+    public const int MinimoCaracteresDocumento = 300;
+
+    /// <summary>Motivo para dejar el documento en estado error, o null si se puede indexar.</summary>
+    public string? MotivoError => SinTexto ? MotivoSinTexto : null;
 }
 
 /// <summary>Extrae el texto limpio de un PDF, pagina por pagina.</summary>

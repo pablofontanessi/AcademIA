@@ -22,7 +22,7 @@ public sealed class RevisionExtraccion(IExtractorTexto extractor, ILogger<Revisi
         log.LogInformation("Revisando la extraccion de {Cantidad} PDF de {Carpeta}...", archivos.Count, carpetaPdfs);
 
         var csv = new StringBuilder();
-        csv.AppendLine("archivo;paginas;paginas_vacias;caracteres;idioma;tamano_cuerpo;titulos;bloques_indice;bloques_bibliografia;encabezados_eliminados;segundos;advertencias");
+        csv.AppendLine("archivo;paginas;paginas_vacias;caracteres;idioma;tamano_cuerpo;titulos;bloques_indice;bloques_bibliografia;encabezados_eliminados;datos_enmascarados;segundos;advertencias");
         var errores = 0;
         var conAdvertencias = 0;
 
@@ -49,10 +49,16 @@ public sealed class RevisionExtraccion(IExtractorTexto extractor, ILogger<Revisi
                     bloques.Count(b => b.Tipo == TipoBloque.Indice),
                     bloques.Count(b => b.Tipo == TipoBloque.Bibliografia),
                     doc.EncabezadosEliminados.Count,
+                    doc.DatosEnmascarados,
                     reloj.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture),
-                    Csv(string.Join(" | ", doc.Advertencias))));
+                    Csv(string.Join(" | ", doc.MotivoError is { } m ? [$"ERROR: {m}", .. doc.Advertencias] : doc.Advertencias))));
 
-                if (doc.RequiereRevision)
+                if (doc.SinTexto)
+                {
+                    errores++;
+                    log.LogError("{Archivo}: {Motivo}", nombre, DocumentoExtraido.MotivoSinTexto);
+                }
+                else if (doc.RequiereRevision)
                 {
                     conAdvertencias++;
                     log.LogWarning("{Archivo}: {Advertencias}", nombre, string.Join(" | ", doc.Advertencias));
@@ -61,7 +67,7 @@ public sealed class RevisionExtraccion(IExtractorTexto extractor, ILogger<Revisi
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 errores++;
-                csv.AppendLine($"{nombre};;;;;;;;;;;{Csv("ERROR: " + e.Message)}");
+                csv.AppendLine($"{nombre};;;;;;;;;;;;{Csv("ERROR: " + e.Message)}");
                 log.LogError("{Archivo}: no se pudo extraer: {Mensaje}", nombre, e.Message);
             }
         }
@@ -78,7 +84,9 @@ public sealed class RevisionExtraccion(IExtractorTexto extractor, ILogger<Revisi
         var sb = new StringBuilder();
         sb.AppendLine($"Documento: {nombre}");
         sb.AppendLine($"Paginas: {doc.Paginas.Count} (vacias: {doc.PaginasVacias}) | Idioma: {doc.Idioma} | Cuerpo: {doc.TamanoCuerpo:0.0} pt | {duracion.TotalSeconds:0.0} s");
+        if (doc.MotivoError is { } motivo) sb.AppendLine("ERROR: " + motivo);
         sb.AppendLine("Advertencias: " + (doc.Advertencias.Count == 0 ? "ninguna" : string.Join(" | ", doc.Advertencias)));
+        sb.AppendLine($"Datos personales enmascarados: {doc.DatosEnmascarados}");
         sb.AppendLine("Encabezados/pies eliminados: " + (doc.EncabezadosEliminados.Count == 0 ? "ninguno" : string.Join(" | ", doc.EncabezadosEliminados)));
         foreach (var p in doc.Paginas)
         {

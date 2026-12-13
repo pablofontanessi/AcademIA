@@ -199,20 +199,35 @@ Deja en `CarpetaDatos\revision\` un `.txt` por PDF, con los bloques etiquetados 
    Agrupa letras en palabras (vecino más cercano), palabras en bloques (Docstrum) y ordena los bloques en orden de
    lectura. Por cada línea guarda el texto, el tamaño de fuente, si está en negrita y su posición vertical.
 2. **`LimpiadorPaginas`**:
-   - Quita encabezados y pies que se repiten en al menos el 30% de las páginas (comparando con los dígitos
-     reemplazados) y los números de página de los márgenes.
+   - Quita encabezados y pies: las líneas del 12% superior o inferior que se repiten en al menos el 30% de las
+     páginas, y las del 25% que se repiten en al menos la mitad. Las compara con los dígitos reemplazados. También
+     quita los números de página de los márgenes.
    - Calcula el tamaño del cuerpo como el tamaño de fuente más usado.
    - Descarta los rótulos chicos de gráficos y las viñetas sueltas.
+   - Separa el título que quedó pegado al párrafo siguiente: hasta 3 líneas en negrita o en letra más grande al
+     comienzo de un bloque.
    - Marca las páginas de índice (títulos de índice, líneas que terminan en número o con puntos guía).
-   - Clasifica cada bloque como título (con nivel), texto, índice o bibliografía. La bibliografía va desde su título
-     hasta un anexo o el siguiente título del mismo nivel.
+   - Clasifica cada bloque como título (con nivel), texto, índice o bibliografía. No son títulos las oraciones, las
+     preguntas, las líneas de diálogo ("Federico: ...") ni las celdas con más números que letras.
+   - La bibliografía va desde su título hasta un anexo (aunque esté pegado a un párrafo, "Anexo 1 A continuación...")
+     o el siguiente título del mismo nivel.
    - En páginas tipo formulario (CV, fichas, tablas), donde muchas celdas cortas en negrita parecen títulos, esos
-     títulos "débiles" se tratan como texto.
+     títulos "débiles" se tratan como texto. Un título que aparece 3 o más veces en el documento también pasa a
+     texto: son rótulos de tablas.
    - Evalúa la calidad: páginas vacías, poco texto, caracteres raros o mojibake, letras separadas, palabras pegadas.
-3. **`NormalizadorTexto`**: ligaduras, espacios raros, caracteres invisibles, NFC y unión de palabras cortadas con
+   - **PDF sin texto (escaneados):** si el 80% de las páginas está vacío o el documento tiene menos de 300
+     caracteres, `DocumentoExtraido.SinTexto` es verdadero. En la indexación (Paso 5) ese documento queda en estado
+     `error` con el motivo "El PDF no tiene texto extraíble (probablemente escaneado)". El OCR queda fuera del piloto.
+3. **`EnmascaradorDatos`**: enmascara los datos personales antes de indexar, en el texto de las páginas y de los
+   chunks. Reemplaza mails (`[email]`), teléfonos (`[teléfono]`), DNI, CUIL, CUIT y cédula (`[documento]`), domicilios
+   (`[domicilio]`) y fechas de nacimiento. En las celdas de formulario, el valor corto con números que sigue a una
+   etiqueta sola ("Domicilio:", "Teléfono") pasa a `[dato personal]`. Los nombres de las personas **no** se tocan:
+   se usan para buscar por autor o integrante.
+4. **`NormalizadorTexto`**: ligaduras, espacios raros, caracteres invisibles, NFC y unión de palabras cortadas con
    guion al final de línea.
-4. **`DetectorIdioma`**: español o inglés, contando palabras funcionales.
-5. **`RevisionExtraccion`**: genera el reporte de revisión.
+5. **`DetectorIdioma`**: español o inglés, contando palabras funcionales.
+6. **`RevisionExtraccion`**: genera el reporte de revisión. Incluye la columna `datos_enmascarados`, y los PDF sin
+   texto se cuentan como error.
 
 ### Resultados de la primera revisión (73 informes finales)
 
@@ -220,25 +235,49 @@ Deja en `CarpetaDatos\revision\` un `.txt` por PDF, con los bloques etiquetados 
 - 103 páginas vacías, en general portadas con imagen o separadores.
 - 13 documentos con índice, 45 con bibliografía y 53 con encabezados o pies eliminados.
 - Problema detectado: se marcaban como títulos celdas de formularios (CV en 416), números de tablas (293, 363) y
-  líneas de diálogo de entrevistas (431, "Federico: ..."). Ya está corregido en el código, pero falta comparar los
-  resultados.
+  líneas de diálogo de entrevistas (431, "Federico: ...").
+
+### Ajuste de la detección de títulos (segunda revisión)
+
+| | Antes | Después |
+|---|---|---|
+| Títulos detectados en los 73 documentos | 5.722 | 2.958 |
+| 416 (CV y formularios, 273 páginas) | 1.648 | 517 |
+| 431 (entrevistas transcriptas) | 323 | 77 |
+| 293 / 363 (tablas numéricas) | 502 / 379 | 186 / 153 |
+| Documentos con bibliografía detectada | 45 | 56 |
+
+- En 449, 363 y 436 ahora aparecen las secciones numeradas reales ("2.1 Justificación", "4.2 Narrativas
+  Transmedia"). Antes quedaban pegadas al párrafo siguiente.
+- Las páginas vacías de 332 son anexos de fotos, sin texto. Las de 294 solo tienen el encabezado repetido, que se
+  elimina. En los dos casos el resultado es correcto.
+- Queda ruido menor, que se acepta para el piloto: celdas de los CV en 416 y encabezados de cronogramas
+  ("2025 ABR MAY JUN..."). Los títulos solo se usan como contexto de sección de cada chunk.
+- En 330 y 300 siguen sin detectarse títulos: no usan negrita ni otro tamaño de letra. El índice de 300 no se
+  detecta porque PdfPig une sus líneas en un solo renglón; en el Paso 3 se pueden descartar los chunks con muchos
+  puntos guía.
+
+### Enmascarado de datos personales (73 informes finales)
+
+Se enmascararon 218 datos en 10 documentos: 62 teléfonos, 58 mails, 57 documentos, 31 domicilios, 7 fechas de
+nacimiento y 3 celdas de formulario. La mayoría están en los CV anexos (416) y en los escritos judiciales incluidos
+en 447. También se enmascaran las direcciones y teléfonos de oficinas públicas (por ejemplo la guía de servicios de
+328): se prefiere perder ese dato a dejar pasar uno personal. No se encontraron mails ni DNI sin enmascarar.
 
 ### Pendientes del Paso 2
 
-- [ ] Comparar el `resumen.csv` nuevo con el anterior: deberían bajar los títulos en 416, 293, 431 y 363 sin
-      perder títulos reales.
-- [ ] Revisar los documentos sin títulos detectados (330, 296, 300) y las páginas vacías de 294 y 332.
-- [ ] Pruebas unitarias: `LimpiadorPaginas` con páginas sintéticas, `NormalizadorTexto`, `DetectorIdioma` y un PDF
-      generado con `PdfDocumentBuilder`.
-- [ ] Decidir qué hacer con los PDF escaneados (sin texto): marcarlos con error "sin texto" y dejar el OCR fuera
-      del piloto.
+- [x] Comparar el `resumen.csv` nuevo con el anterior.
+- [x] Revisar los documentos sin títulos detectados (330, 296, 300) y las páginas vacías de 294 y 332.
+- [x] Pruebas unitarias: `LimpiadorPaginas` con páginas sintéticas, `NormalizadorTexto`, `DetectorIdioma` y un PDF
+      generado con `PdfDocumentBuilder` (`tests/Academia.Tests/ExtraccionTests.cs`).
+- [x] PDF escaneados (sin texto): quedan con error y el OCR queda fuera del piloto. El estado se aplica al conectar
+      el Paso 5.
+- [x] Datos personales: se enmascaran antes de indexar.
 - [ ] Conectar la extracción con la indexación (se guarda en el Paso 5, junto con las páginas y los chunks).
 
 ## Pendientes generales
 
-- [ ] **Push de la rama `fase1/ingesta`:** GitHub lo rechazó porque Git Credential Manager tiene guardada la
-      cuenta `pablofontanessi-ices`, que no tiene permiso sobre `pablofontanessi/AcademIA`. Hay que iniciar sesión con
-      la cuenta dueña del repo o agregar esa cuenta como colaboradora.
+- [x] Push de la rama `fase1/ingesta`.
 - [ ] Paso 3: chunking por sección usando los títulos del Paso 2, excluyendo índice y bibliografía, y descartando
       chunks que sean solo números de tablas. Ficha por proyecto (título, resumen, equipo, carrera), también para los
       62 proyectos sin informe final.
