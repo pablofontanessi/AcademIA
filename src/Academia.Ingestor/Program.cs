@@ -2,6 +2,7 @@ using Academia.Domain;
 using Academia.Infrastructure;
 using Academia.Infrastructure.Persistencia;
 using Academia.Ingestion;
+using Academia.Ingestion.Embeddings;
 using Academia.Ingestion.Extraccion;
 using Academia.Ingestion.Fragmentacion;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +21,10 @@ using Serilog;
 //                                      extrae las copias de los PDF a CarpetaDatos\revision (.txt + resumen.csv)
 //   Academia.Ingestor.exe --revisar-fragmentos [--Revision:Filtro=texto]
 //                                      fragmenta los informes y arma las fichas en CarpetaDatos\revision-fragmentos
+//   Academia.Ingestor.exe --verificar-modelo
+//                                      comprueba el modelo BGE-M3 contra los valores de referencia y mide la velocidad
+//   Academia.Ingestor.exe --probar-busqueda [--Busqueda:Consultas="a|b"] [--Busqueda:MaxDocumentos=10] [--Busqueda:Archivos="363_|319_"]
+//                                      vectoriza informes y fichas (con cache) y muestra los resultados de las consultas
 // Cualquier valor de appsettings.json se puede pasar como --Seccion:Clave=valor
 // o como variable de entorno Seccion__Clave (ej. ConnectionStrings__Indice).
 
@@ -27,7 +32,9 @@ var vigilar = args.Contains("--vigilar", StringComparer.OrdinalIgnoreCase);
 var migrar = args.Contains("--migrar", StringComparer.OrdinalIgnoreCase);
 var revisarExtraccion = args.Contains("--revisar-extraccion", StringComparer.OrdinalIgnoreCase);
 var revisarFragmentos = args.Contains("--revisar-fragmentos", StringComparer.OrdinalIgnoreCase);
-string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos"];
+var verificarModelo = args.Contains("--verificar-modelo", StringComparer.OrdinalIgnoreCase);
+var probarBusqueda = args.Contains("--probar-busqueda", StringComparer.OrdinalIgnoreCase);
+string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda"];
 var argsConfig = args.Where(a => !modos.Contains(a, StringComparer.OrdinalIgnoreCase)).ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -56,8 +63,14 @@ builder.Services.AddSingleton<IExtractorTexto, ExtractorPdfPig>();
 builder.Services.AddSingleton<RevisionExtraccion>();
 builder.Services.Configure<OpcionesFragmentacion>(builder.Configuration.GetSection(OpcionesFragmentacion.Seccion));
 builder.Services.Configure<OpcionesModelo>(builder.Configuration.GetSection(OpcionesModelo.Seccion));
-builder.Services.AddSingleton<IContadorTokens>(sp =>
+builder.Services.AddSingleton(sp =>
     new ContadorTokensBgeM3(sp.GetRequiredService<IOptions<OpcionesModelo>>().Value.RutaTokenizador));
+builder.Services.AddSingleton<IContadorTokens>(sp => sp.GetRequiredService<ContadorTokensBgeM3>());
+builder.Services.AddSingleton(sp => new GeneradorEmbeddingsBgeM3(
+    sp.GetRequiredService<ContadorTokensBgeM3>(), sp.GetRequiredService<IOptions<OpcionesModelo>>().Value));
+builder.Services.AddSingleton<IGeneradorEmbeddings>(sp => sp.GetRequiredService<GeneradorEmbeddingsBgeM3>());
+builder.Services.AddSingleton<VerificacionModelo>();
+builder.Services.AddSingleton<PruebaBusqueda>();
 builder.Services.AddSingleton(sp => new Fragmentador(
     sp.GetRequiredService<IContadorTokens>(), sp.GetRequiredService<IOptions<OpcionesFragmentacion>>().Value));
 builder.Services.AddSingleton<RevisionFragmentacion>();
@@ -95,6 +108,37 @@ try
         var errores = host.Services.GetRequiredService<RevisionExtraccion>()
             .Ejecutar(opcionesIngesta.CarpetaDocumentos, salida, filtro, CancellationToken.None);
         return errores == 0 ? (int)CodigoSalida.Ok : (int)CodigoSalida.ConErrores;
+    }
+
+    if (verificarModelo)
+    {
+        var ok = host.Services.GetRequiredService<VerificacionModelo>().Ejecutar(CancellationToken.None);
+        return ok ? (int)CodigoSalida.Ok : (int)CodigoSalida.Fallida;
+    }
+
+    if (probarBusqueda)
+    {
+        // Prueba del Paso 4 antes de indexar: lee documentos y proyectos de PostgreSQL, no escribe en la base.
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AcademiaDbContext>();
+        var documentos = await db.Documentos.AsNoTracking().Include(d => d.Proyecto)
+            .Where(d => d.Estado == EstadoDocumento.Pendiente || d.Estado == EstadoDocumento.Indexado)
+            .ToListAsync();
+        var proyectos = await db.Proyectos.AsNoTracking().ToListAsync();
+        var consultas = (builder.Configuration["Busqueda:Consultas"]
+                         ?? "turismo rural|violencia de género|inteligencia artificial en la educación|seguros y crecimiento económico")
+            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var conInforme = documentos.Select(d => d.IdInv).ToHashSet();
+        var maxDocumentos = builder.Configuration.GetValue("Busqueda:MaxDocumentos", 10);
+        // Busqueda:Archivos="363_|319_" elige informes por el comienzo del nombre de la copia (id_act).
+        var archivos = builder.Configuration["Busqueda:Archivos"]?.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (archivos is { Length: > 0 })
+            documentos = documentos.Where(d => d.RutaCopia is not null
+                && archivos.Any(a => Path.GetFileName(d.RutaCopia).StartsWith(a, StringComparison.OrdinalIgnoreCase))).ToList();
+        var cache = new CacheEmbeddings(Path.Combine(opcionesIngesta.CarpetaDatos, "embeddings", "cache-bge-m3.bin"));
+        host.Services.GetRequiredService<PruebaBusqueda>().Ejecutar(documentos, proyectos, conInforme, consultas, maxDocumentos, cache,
+            Path.Combine(opcionesIngesta.CarpetaDatos, "revision-busqueda"), CancellationToken.None);
+        return (int)CodigoSalida.Ok;
     }
 
     if (revisarFragmentos)

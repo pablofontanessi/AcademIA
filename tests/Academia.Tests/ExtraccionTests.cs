@@ -254,6 +254,21 @@ public class LimpiadorPaginasTests
     }
 
     [Fact]
+    public void Reconoce_titulos_numerados_con_guion()
+    {
+        var doc = LimpiadorPaginas.Procesar([
+            PaginaDeCuerpo(1, L("4- Desarrollo", 0, 0.1, negrita: true)),
+            Pagina(2,
+                L("6- Bibliografía", 0, 0.1, negrita: true),
+                L("CIS. (2022). CIS Benchmarks: Security configuration benchmarks. Center for Internet Security.", 1, 0.2)),
+        ]);
+
+        var bloques = Bloques(doc);
+        Assert.Equal(1, bloques.Single(b => b.Texto == "4- Desarrollo").Nivel);
+        Assert.Equal(TipoBloque.Bibliografia, bloques.Single(b => b.Texto.StartsWith("CIS.")).Tipo);
+    }
+
+    [Fact]
     public void La_bibliografia_termina_en_un_titulo_del_mismo_nivel()
     {
         var doc = LimpiadorPaginas.Procesar([

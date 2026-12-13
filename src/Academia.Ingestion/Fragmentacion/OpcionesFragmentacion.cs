@@ -21,15 +21,29 @@ public sealed class OpcionesFragmentacion
     public int TokensMaximosOracion { get; set; } = 300;
 }
 
-/// <summary>Modelo de embeddings (seccion "Modelo"). El Paso 4 agrega el resto.</summary>
+/// <summary>Modelo de embeddings (seccion "Modelo").</summary>
 public sealed class OpcionesModelo
 {
     public const string Seccion = "Modelo";
 
+    /// <summary>Nombre que se guarda en documentos.modelo_embedding.</summary>
     public string Nombre { get; set; } = "BAAI/bge-m3";
 
-    /// <summary>Carpeta con los archivos del modelo (tokenizador y, en el Paso 4, el ONNX).</summary>
+    /// <summary>Carpeta con los archivos del modelo (descargar-modelo.ps1).</summary>
     public string Carpeta { get; set; } = @"C:\AcademIA\modelos\bge-m3";
 
+    /// <summary>Textos por lote. Mas grande aprovecha mejor la CPU pero usa mas memoria.</summary>
+    public int TamanoLote { get; set; } = 8;
+
+    /// <summary>Tope de tokens por lote (cantidad x largo con relleno): los textos largos van solos.</summary>
+    public int TokensPorLote { get; set; } = 4096;
+
+    /// <summary>Largo maximo de entrada de BGE-M3, con los tokens especiales. Lo que pase se trunca.</summary>
+    public int MaxTokens { get; set; } = 8192;
+
+    /// <summary>Hilos de ONNX Runtime. 0 = lo que elija ONNX Runtime (los nucleos fisicos).</summary>
+    public int Hilos { get; set; }
+
     public string RutaTokenizador => Path.Combine(Carpeta, ContadorTokensBgeM3.ArchivoModelo);
+    public string RutaOnnx => Path.Combine(Carpeta, "onnx", "model.onnx");
 }

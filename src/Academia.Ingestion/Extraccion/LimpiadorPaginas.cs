@@ -339,16 +339,16 @@ public static partial class LimpiadorPaginas
     [GeneratedRegex(@"\s+")]
     private static partial Regex Espacios();
 
-    [GeneratedRegex(@"^(?<num>\d{1,2}(\.\d{1,2}){0,3}\.?)\s+\S|^(?<rom>[IVXL]{1,5})[.)-]\s+\S")]
+    [GeneratedRegex(@"^(?<num>\d{1,2}(\.\d{1,2}){0,3}\.?)\s*[-–)]?\s+\S|^(?<rom>[IVXL]{1,5})[.)-]\s+\S")]
     private static partial Regex Numerado();
 
     [GeneratedRegex(@"^(cap[ií]tulo|t[ií]tulo|parte|anexo|ap[eé]ndice|chapter|section)\b", RegexOptions.IgnoreCase)]
     private static partial Regex PalabraClaveTitulo();
 
-    [GeneratedRegex(@"^(\d+(\.\d+)*\.?\s*)?(bibliograf[ií]a|referencias|fuentes consultadas|fuentes bibliogr[aá]ficas|webgraf[ií]a|bibliography|references)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(\d+(\.\d+)*\.?\s*[-–)]?\s*)?(bibliograf[ií]a|referencias|fuentes consultadas|fuentes bibliogr[aá]ficas|webgraf[ií]a|bibliography|references)\b", RegexOptions.IgnoreCase)]
     private static partial Regex TituloBibliografia();
 
-    [GeneratedRegex(@"^(\d+(\.\d+)*\.?\s*)?(anexos?|ap[eé]ndices?|annex|appendix)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(\d+(\.\d+)*\.?\s*[-–)]?\s*)?(anexos?|ap[eé]ndices?|annex|appendix)\b", RegexOptions.IgnoreCase)]
     private static partial Regex TituloAnexo();
 
     [GeneratedRegex(@"^(anexo|ap[eé]ndice|annex|appendix)\s+([IVX]{1,4}|\d{1,2}|[A-Z])\b", RegexOptions.IgnoreCase)]

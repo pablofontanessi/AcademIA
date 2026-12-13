@@ -29,6 +29,29 @@ public sealed class ContadorTokensBgeM3 : IContadorTokens
     }
 
     public int Contar(string texto) => string.IsNullOrEmpty(texto) ? 0 : _tokenizer.CountTokens(texto);
+
+    // Tokens especiales de XLM-RoBERTa (esquema de fairseq), como los usa el modelo.
+    public const int IdInicio = 0;   // <s>
+    public const int IdRelleno = 1;  // <pad>
+    public const int IdFin = 2;      // </s>
+    public const int IdDesconocido = 3; // <unk>
+
+    /// <summary>
+    /// Ids que recibe el modelo: &lt;s&gt; texto &lt;/s&gt;, truncado a <paramref name="maxTokens"/>.
+    /// El archivo de SentencePiece numera distinto que el modelo: el modelo usa id + 1 (los 4 primeros son
+    /// especiales), y el desconocido de SentencePiece (0) pasa a &lt;unk&gt; (3). Igual que XLMRobertaTokenizer.
+    /// </summary>
+    public long[] IdsModelo(string texto, int maxTokens)
+    {
+        var ids = _tokenizer.EncodeToIds(texto);
+        var largo = Math.Min(ids.Count, maxTokens - 2);
+        var resultado = new long[largo + 2];
+        resultado[0] = IdInicio;
+        for (var i = 0; i < largo; i++)
+            resultado[i + 1] = ids[i] == 0 ? IdDesconocido : ids[i] + 1;
+        resultado[^1] = IdFin;
+        return resultado;
+    }
 }
 
 /// <summary>

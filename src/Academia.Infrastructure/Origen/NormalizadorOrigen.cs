@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Academia.Infrastructure.Origen;
@@ -25,8 +26,25 @@ public static partial class NormalizadorOrigen
             if (conMarca is null) return m.Value;
             return char.IsUpper(letra) ? conMarca.ToUpperInvariant() : conMarca;
         });
-        s = WebUtility.HtmlDecode(s).Trim();
+        s = RepararDobleCodificacion(WebUtility.HtmlDecode(s)).Trim();
         return s.Length == 0 ? null : s;
+    }
+
+    private static readonly Encoding Windows1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+
+    /// <summary>
+    /// Texto UTF-8 guardado en columnas latin1 y leido de nuevo como latin1: "GÃ©NERO", "RELACIÃ³N", "Â¿QUE".
+    /// Pasa en los proyectos cargados en 2025-2026. Se reparan solo las secuencias rotas (no todo el texto, porque
+    /// a veces conviven con letras bien guardadas), y solo si dan un caracter UTF-8 valido.
+    /// </summary>
+    public static string RepararDobleCodificacion(string texto)
+    {
+        if (texto.IndexOf('Ã') < 0 && texto.IndexOf('Â') < 0 && texto.IndexOf('â') < 0) return texto;
+        return SecuenciaDobleCodificada().Replace(texto, m =>
+        {
+            var decodificado = Encoding.UTF8.GetString(Windows1252.GetBytes(m.Value));
+            return decodificado.Contains('�') || decodificado.Length != 1 ? m.Value : decodificado;
+        });
     }
 
     /// <summary>Texto de una linea: ademas colapsa espacios y saltos.</summary>
@@ -67,4 +85,11 @@ public static partial class NormalizadorOrigen
 
     [GeneratedRegex(@"&(?<letra>[a-z])(?<tipo>tilde|acute|uml);?", RegexOptions.IgnoreCase)]
     private static partial Regex EntidadSinPuntoYComa();
+
+    /// <summary>
+    /// Primer byte de UTF-8 (C2-DF para 2 bytes, E2 para 3 bytes) seguido de bytes de continuacion (80-BF) vistos
+    /// como Windows-1252: Latin-1 A0-BF y los simbolos que Windows-1252 pone en 80-9F (€ … “ ” – — ™ etc.).
+    /// </summary>
+    [GeneratedRegex("[Â-ß][ -¿€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\u0081\u008D\u008F\u0090\u009D]|â[ -¿€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\u0081\u008D\u008F\u0090\u009D]{2}")]
+    private static partial Regex SecuenciaDobleCodificada();
 }

@@ -92,6 +92,7 @@ src/Academia.Domain          Entidades (Proyecto, Documento, Pagina, Chunk, Corr
 src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia+hash, bloqueo;
                              Extraccion/ con la lectura y limpieza de PDF del Paso 2
                              Fragmentacion/ con los fragmentos y las fichas del Paso 3
+                             Embeddings/ con el modelo BGE-M3 en ONNX y el caché de vectores del Paso 4
 src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
@@ -122,12 +123,14 @@ Además carga la copia `investiga_20261130.sql`, crea el usuario MySQL de solo l
 powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\instalar-entorno-dev.ps1
 powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\iniciar-bases.ps1   # tras reiniciar la PC
 powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\detener-bases.ps1
-powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\descargar-modelo.ps1  # tokenizador de BGE-M3
+powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\descargar-modelo.ps1  # modelo BGE-M3 (2,2 GB)
 ```
 
 `descargar-modelo.ps1` baja los archivos del modelo BGE-M3 desde el repositorio oficial `BAAI/bge-m3` de Hugging
-Face (licencia MIT) a `C:\AcademIA\modelos\bge-m3` y verifica su SHA-256. Por ahora solo el tokenizador
-(`sentencepiece.bpe.model`, 5 MB); el Paso 4 agrega el modelo ONNX.
+Face (licencia MIT) a `C:\AcademIA\modelos\bge-m3` y verifica cada archivo con el hash que publica Hugging Face: el
+tokenizador (`sentencepiece.bpe.model`, 5 MB) y el modelo ONNX (`onnx\model.onnx` + `onnx\model.onnx_data`, 2,2 GB).
+Con la conexión de esta PC tardó unos 24 minutos. Después de instalarlo, `Academia.Ingestor.exe --verificar-modelo`
+confirma que calcula lo mismo que el modelo original.
 
 Las bases corren como procesos del usuario, no como servicios. Para instalarlas como servicio de Windows hacen falta
 permisos de administrador (Paso 8). El servidor original de la base es MySQL 5.5: hay que confirmar la compatibilidad
@@ -150,6 +153,9 @@ del conector en el piloto (Paso 7).
 | `Fragmentacion:TokensMinimos` | Por debajo de esto un fragmento no se cierra al cambiar de sección. Por defecto 80. |
 | `Fragmentacion:TokensMaximosOracion` | Una oración más larga se corta por palabras. Por defecto 300. |
 | `Modelo:Carpeta` | Archivos del modelo BGE-M3. Por defecto `C:\AcademIA\modelos\bge-m3`. |
+| `Modelo:TamanoLote` / `Modelo:TokensPorLote` | Textos por lote y tope de tokens por lote. Por defecto 8 y 4096. |
+| `Modelo:MaxTokens` | Largo máximo de entrada (BGE-M3 acepta 8192). |
+| `Modelo:Hilos` | Hilos de ONNX Runtime. 0 = automático. |
 
 Las contraseñas **no** van en el archivo: se definen como variables de entorno
 `ConnectionStrings__Indice` y `ConnectionStrings__Investigaciones`. Cualquier clave también se puede
@@ -187,7 +193,7 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 | 1 | Sincronización con MySQL, detección de cambios, copia, corridas | Hecho. Probado contra las bases reales: 73 nuevos en la primera corrida, 73 sin cambios en la segunda |
 | 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | Hecho (falta conectarlo a la corrida en el Paso 5) |
 | 3 | Chunking (~400 tokens, solapamiento 70, encabezado de contexto) + ficha por proyecto | Hecho (falta conectarlo a la corrida en el Paso 5) |
-| 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Pendiente |
+| 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Hecho y verificado (falta conectarlo a la corrida en el Paso 5) |
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Pendiente |
 | 6 | Reporte de corridas | Parcial (tablas y log hechos en el Paso 1) |
 | 7 | Integración con PostgreSQL/MySQL reales y piloto | Pendiente |
@@ -352,11 +358,77 @@ Los fragmentos y las fichas van en la misma tabla `chunks`, para que la Fase 2 l
   eñe ("ANOS", "durante el ano 2010"). La búsqueda semántica lo tolera, pero la léxica no encuentra "año" en
   "ano". Se corrige en el sistema.
 
+## Paso 4: embeddings
+
+Código en `src/Academia.Ingestion/Embeddings/`. Como los pasos anteriores, todavía no está conectado a la corrida:
+el Paso 5 guarda los vectores en `chunks.embedding`.
+
+```bat
+Academia.Ingestor.exe --verificar-modelo
+Academia.Ingestor.exe --probar-busqueda --Busqueda:Archivos="363_|319_|449_" --Busqueda:Consultas="turismo rural|violencia de género"
+```
+
+### Qué hace
+
+- **`GeneradorEmbeddingsBgeM3`** carga el modelo ONNX (BAAI/bge-m3) con ONNX Runtime en CPU.
+  - Tokeniza con el mismo tokenizador del Paso 3 y traduce los números de token al esquema que usa el modelo
+    (`<s>`=0, `<pad>`=1, `</s>`=2, `<unk>`=3, el resto corrido en 1).
+  - Ordena los textos por largo y los procesa en lotes de hasta 8, con un tope de 4.096 tokens por lote.
+  - Toma el vector del primer token (`<s>`) y lo normaliza a longitud 1. Así la similitud coseno es un producto punto.
+- **`CacheEmbeddings`** guarda en `CarpetaDatos\embeddings\cache-bge-m3.bin` los vectores ya calculados, indexados
+  por el SHA-256 del modelo + texto. Si cambia el texto o el modelo, el vector se recalcula. Se guarda cada 64
+  vectores, así que si el proceso se corta no se pierde lo hecho. El Paso 5 lo usa para no recalcular.
+- **`--verificar-modelo`** comprueba la instalación:
+  - el tokenizador da los mismos números que el original;
+  - las similitudes del ejemplo de la ficha oficial de BGE-M3 coinciden;
+  - mide la velocidad.
+- **`--probar-busqueda`** vectoriza informes y fichas y muestra, para cada consulta, los proyectos y fragmentos más
+  cercanos con su enlace. Deja el resultado en `CarpetaDatos\revision-busqueda\resultados.txt`. No escribe en la base.
+
+### Verificación
+
+| | Obtenido | Referencia (ficha oficial) |
+|---|---|---|
+| Ids de "Hello world" | 0, 35378, 8999, 2 | 0, 35378, 8999, 2 |
+| Similitud pregunta 1 / pasaje 1 | 0,6259 | 0,6265 |
+| Similitud pregunta 1 / pasaje 2 | 0,3475 | 0,3477 |
+| Similitud pregunta 2 / pasaje 1 | 0,3499 | 0,3499 |
+| Similitud pregunta 2 / pasaje 2 | 0,6782 | 0,6780 |
+
+Las diferencias, de menos de 0,001, se deben a que la referencia se calculó en fp16 y acá se calcula en fp32.
+
+### Velocidad en esta PC (Intel i5-1035G1, 4 núcleos, 16 GB)
+
+- Textos sintéticos de 376 tokens: **1,6 s por texto**. Probé 1 a 16 por lote y 4 u 8 hilos, y la mejor
+  combinación mejora apenas un 3%.
+- Textos reales (fragmentos con su encabezado y fichas): **2,25 s por texto**. Se calcularon 442 en 16,6 minutos.
+- Carga inicial completa (5.227 fragmentos + 135 fichas): **unas 3 horas y 20 minutos**. Se hace una sola vez, y el
+  caché la conserva.
+- Un informe nuevo (unos 70 fragmentos) tarda unos **3 minutos**.
+- Memoria: 1,5 GB de pico.
+
+### Prueba de búsqueda (3 informes + 135 fichas)
+
+En las consultas específicas, el proyecto correcto sale primero y los fragmentos apuntan a la sección y la página
+justas:
+
+| Consulta | Primer resultado | Puntaje |
+|---|---|---|
+| "vulnerabilidades en sistemas operativos Windows" | 449, "3.4.2 Importancia en entornos Windows", pág. 5 | 0,665 |
+| "los seguros y el crecimiento de la economía" | 319 (seguros y crecimiento económico) | 0,69 |
+| "violencia de género" | Ficha del proyecto 135 (roles de género y violencia sexual) | 0,518 |
+
+Problemas que encontró la prueba, ya corregidos:
+- **Títulos y resúmenes con doble codificación** en MySQL ("GÃ©NERO", "RELACIÃ³N"): 14 títulos, 64 resúmenes y 16
+  integrantes, todos de proyectos de 2025-2026. Se reparan al leerlos.
+- **"6- Bibliografía" no se reconocía como bibliografía:** ahora la numeración de los títulos acepta guion o
+  paréntesis.
+
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
 - [x] Paso 3: fragmentos por sección y ficha por proyecto.
-- [ ] Paso 4: embeddings BGE-M3 en ONNX (CPU), medir el tiempo de los 73 documentos en la PC de la demo.
+- [x] Paso 4: embeddings BGE-M3 en ONNX (CPU). Falta medir en la PC de la demo, si no es esta.
 - [ ] Paso 5: indexación transaccional `pendiente` → `indexado`, que guarde páginas y chunks y conecte el disparo.
 - [ ] Paso 6: reporte de corridas.
 - [ ] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso CU-01 a CU-08.
