@@ -71,18 +71,29 @@ public class AcademiaDbContext(DbContextOptions<AcademiaDbContext> options) : Db
 
         mb.Entity<Chunk>(e =>
         {
-            e.ToTable("chunks", t => t.HasCheckConstraint("ck_chunks_paginas", "pagina_inicio >= 1 AND pagina_fin >= pagina_inicio"));
+            e.ToTable("chunks", t =>
+            {
+                t.HasCheckConstraint("ck_chunks_tipo", CheckEnum<TipoChunk>("tipo"));
+                // Un fragmento tiene documento y paginas; una ficha, ninguno de los dos.
+                t.HasCheckConstraint("ck_chunks_paginas",
+                    "(tipo = 'fragmento' AND documento_id IS NOT NULL AND pagina_inicio >= 1 AND pagina_fin >= pagina_inicio)" +
+                    " OR (tipo = 'ficha' AND documento_id IS NULL AND pagina_inicio IS NULL AND pagina_fin IS NULL)");
+            });
             e.HasKey(c => c.ChunkId);
             e.Property(c => c.ChunkId).UseIdentityAlwaysColumn();
+            e.Property(c => c.Tipo).HasMaxLength(20).HasConversion(new EnumSnakeConverter<TipoChunk>());
             e.HasIndex(c => new { c.DocumentoId, c.Indice }).IsUnique();
+            e.HasIndex(c => c.IdInv);
+            e.HasIndex(c => c.IdInv, "ux_chunks_ficha_por_proyecto").IsUnique().HasFilter("tipo = 'ficha'");
             e.Property(c => c.Seccion).HasMaxLength(300);
+            e.HasOne<Proyecto>().WithMany().HasForeignKey(c => c.IdInv).OnDelete(DeleteBehavior.Cascade);
             e.Property(c => c.Embedding).HasColumnType($"vector({Chunk.DimensionEmbedding})");
             e.HasIndex(c => c.Embedding)
                 .HasMethod("hnsw")
                 .HasOperators("vector_cosine_ops")
                 .HasStorageParameter("m", 16)
                 .HasStorageParameter("ef_construction", 64);
-            e.HasGeneratedTsVectorColumn(c => c.Tsv!, ConfiguracionTexto, c => new { c.Texto })
+            e.HasGeneratedTsVectorColumn(c => c.Tsv!, ConfiguracionTexto, c => new { c.Contexto, c.Texto })
                 .HasIndex(c => c.Tsv)
                 .HasMethod("gin");
             e.HasOne<Documento>().WithMany(d => d.Chunks).HasForeignKey(c => c.DocumentoId).OnDelete(DeleteBehavior.Cascade);

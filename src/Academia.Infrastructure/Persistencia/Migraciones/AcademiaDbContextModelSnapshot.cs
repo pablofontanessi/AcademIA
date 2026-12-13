@@ -35,7 +35,12 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("ChunkId"));
 
-                    b.Property<Guid>("DocumentoId")
+                    b.Property<string>("Contexto")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("contexto");
+
+                    b.Property<Guid?>("DocumentoId")
                         .HasColumnType("uuid")
                         .HasColumnName("documento_id");
 
@@ -43,15 +48,19 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("vector(1024)")
                         .HasColumnName("embedding");
 
+                    b.Property<int>("IdInv")
+                        .HasColumnType("integer")
+                        .HasColumnName("id_inv");
+
                     b.Property<int>("Indice")
                         .HasColumnType("integer")
                         .HasColumnName("indice");
 
-                    b.Property<int>("PaginaFin")
+                    b.Property<int?>("PaginaFin")
                         .HasColumnType("integer")
                         .HasColumnName("pagina_fin");
 
-                    b.Property<int>("PaginaInicio")
+                    b.Property<int?>("PaginaInicio")
                         .HasColumnType("integer")
                         .HasColumnName("pagina_inicio");
 
@@ -65,6 +74,12 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("text")
                         .HasColumnName("texto");
 
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("tipo");
+
                     b.Property<int>("Tokens")
                         .HasColumnType("integer")
                         .HasColumnName("tokens");
@@ -74,7 +89,7 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("tsvector")
                         .HasColumnName("tsv")
                         .HasAnnotation("Npgsql:TsVectorConfig", "es_unaccent")
-                        .HasAnnotation("Npgsql:TsVectorProperties", new[] { "Texto" });
+                        .HasAnnotation("Npgsql:TsVectorProperties", new[] { "Contexto", "Texto" });
 
                     b.HasKey("ChunkId");
 
@@ -85,6 +100,8 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                     NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Embedding"), "hnsw");
                     NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("Embedding"), new[] { "vector_cosine_ops" });
 
+                    b.HasIndex("IdInv");
+
                     b.HasIndex("Tsv");
 
                     NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Tsv"), "gin");
@@ -92,9 +109,15 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                     b.HasIndex("DocumentoId", "Indice")
                         .IsUnique();
 
+                    b.HasIndex(new[] { "IdInv" }, "ux_chunks_ficha_por_proyecto")
+                        .IsUnique()
+                        .HasFilter("tipo = 'ficha'");
+
                     b.ToTable("chunks", null, t =>
                         {
-                            t.HasCheckConstraint("ck_chunks_paginas", "pagina_inicio >= 1 AND pagina_fin >= pagina_inicio");
+                            t.HasCheckConstraint("ck_chunks_paginas", "(tipo = 'fragmento' AND documento_id IS NOT NULL AND pagina_inicio >= 1 AND pagina_fin >= pagina_inicio) OR (tipo = 'ficha' AND documento_id IS NULL AND pagina_inicio IS NULL AND pagina_fin IS NULL)");
+
+                            t.HasCheckConstraint("ck_chunks_tipo", "tipo IN ('fragmento', 'ficha')");
                         });
                 });
 
@@ -469,6 +492,11 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                     b.HasOne("Academia.Domain.Documento", null)
                         .WithMany("Chunks")
                         .HasForeignKey("DocumentoId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Academia.Domain.Proyecto", null)
+                        .WithMany()
+                        .HasForeignKey("IdInv")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

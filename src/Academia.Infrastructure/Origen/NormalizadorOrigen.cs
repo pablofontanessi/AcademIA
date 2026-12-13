@@ -10,8 +10,21 @@ public static partial class NormalizadorOrigen
     public static string? Texto(string? valor)
     {
         if (valor is null) return null;
-        var s = valor.Replace("\0", "")
-            .Replace("&Ntilde", "Ñ").Replace("&ntilde", "ñ"); // aparece sin ';' en la tabla programas
+        // Entidades de eñe y acentos sin ';' o en mayusculas ("&Ntilde", "A&NTILDEO", "&NtildeANZA"): el sitio las
+        // guardo asi en programas y en algunos titulos. La mayuscula de la primera letra decide la del resultado.
+        var s = EntidadSinPuntoYComa().Replace(valor.Replace("\0", ""), m =>
+        {
+            var letra = m.Groups["letra"].Value[0];
+            var conMarca = m.Groups["tipo"].Value.ToLowerInvariant() switch
+            {
+                "tilde" when char.ToLowerInvariant(letra) == 'n' => "ñ",
+                "acute" => char.ToLowerInvariant(letra) switch { 'a' => "á", 'e' => "é", 'i' => "í", 'o' => "ó", 'u' => "ú", _ => null },
+                "uml" when char.ToLowerInvariant(letra) == 'u' => "ü",
+                _ => null
+            };
+            if (conMarca is null) return m.Value;
+            return char.IsUpper(letra) ? conMarca.ToUpperInvariant() : conMarca;
+        });
         s = WebUtility.HtmlDecode(s).Trim();
         return s.Length == 0 ? null : s;
     }
@@ -51,4 +64,7 @@ public static partial class NormalizadorOrigen
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Espacios();
+
+    [GeneratedRegex(@"&(?<letra>[a-z])(?<tipo>tilde|acute|uml);?", RegexOptions.IgnoreCase)]
+    private static partial Regex EntidadSinPuntoYComa();
 }

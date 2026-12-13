@@ -129,10 +129,14 @@ public class NormalizadorOrigenTests
         Assert.Equal(447, NormalizadorOrigen.Codigo((short)447));
     }
 
-    [Fact]
-    public void Decodifica_entidades_html_de_la_base() =>
-        Assert.Equal("TECNICATURA UNIV. EN ACOMPAÑANTE TERAPEUTICO",
-            NormalizadorOrigen.Linea("TECNICATURA UNIV. EN ACOMPA&NtildeANTE  TERAPEUTICO"));
+    [Theory]
+    [InlineData("TECNICATURA UNIV. EN ACOMPA&NtildeANTE  TERAPEUTICO", "TECNICATURA UNIV. EN ACOMPAÑANTE TERAPEUTICO")]
+    [InlineData("DURANTE EL A&NTILDEO 2010", "DURANTE EL AÑO 2010")]
+    [InlineData("LA ENSE&NtildeANZA DE LA FISICA", "LA ENSEÑANZA DE LA FISICA")]
+    [InlineData("investigaci&oacute;n en el a&ntilde;o", "investigación en el año")]
+    [InlineData("ling&uuml;&iacute;stica &amp; I&D", "lingüística & I&D")]
+    public void Decodifica_entidades_html_de_la_base(string entrada, string esperado) =>
+        Assert.Equal(esperado, NormalizadorOrigen.Linea(entrada));
 
     [Theory]
     [InlineData("/pdf/a.pdf", "/pdf/a.pdf")]

@@ -289,3 +289,119 @@ BEGIN
 END $EF$;
 COMMIT;
 
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks DROP CONSTRAINT ck_chunks_paginas;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ALTER COLUMN pagina_inicio DROP NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ALTER COLUMN pagina_fin DROP NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ALTER COLUMN documento_id DROP NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD contexto text NOT NULL DEFAULT '';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks DROP COLUMN tsv;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD tsv tsvector GENERATED ALWAYS AS (to_tsvector('es_unaccent', contexto || ' ' || texto)) STORED;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    CREATE INDEX "IX_chunks_tsv" ON chunks USING gin (tsv);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD id_inv integer NOT NULL DEFAULT 0;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD tipo character varying(20) NOT NULL DEFAULT 'fragmento';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    CREATE INDEX "IX_chunks_id_inv" ON chunks (id_inv);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    CREATE UNIQUE INDEX ux_chunks_ficha_por_proyecto ON chunks (id_inv) WHERE tipo = 'ficha';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD CONSTRAINT ck_chunks_paginas CHECK ((tipo = 'fragmento' AND documento_id IS NOT NULL AND pagina_inicio >= 1 AND pagina_fin >= pagina_inicio) OR (tipo = 'ficha' AND documento_id IS NULL AND pagina_inicio IS NULL AND pagina_fin IS NULL));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD CONSTRAINT ck_chunks_tipo CHECK (tipo IN ('fragmento', 'ficha'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    ALTER TABLE chunks ADD CONSTRAINT "FK_chunks_proyectos_id_inv" FOREIGN KEY (id_inv) REFERENCES proyectos (id_inv) ON DELETE CASCADE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213213856_Paso3FichasYContexto') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261213213856_Paso3FichasYContexto', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+

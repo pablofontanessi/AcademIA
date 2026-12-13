@@ -1,0 +1,289 @@
+=====================================================================
+ACADEMIA (RAG) - FASE 1: INGESTA Y PRE-INDEXACION EN C# / .NET 8
+Resumen de lo definido, plan, avance y pendientes
+Actualizado: 2026-12-10
+=====================================================================
+
+1. CONTEXTO
+---------------------------------------------------------------------
+Proyecto: Ecosistema Inteligente UCSE DAR - Modulo AcademIA (RAG sobre
+tesis en PDF). Autores: Carignano Juan Ignacio y Fontanessi Pablo.
+Director: Zenobi Roman.
+
+El RAG se divide en 4 fases (segun el documento "contexto rag.txt"):
+  Fase 1: Ingesta, procesamiento y pre-indexacion (asincrono).   <-- ESTE DOCUMENTO
+  Fase 2: Recuperacion avanzada (busqueda hibrida, filtros, re-ranking).
+  Fase 3: Generacion aumentada y citas (prompt restrictivo, streaming).
+  Fase 4: Ciclo de vida, evaluacion y trazabilidad.
+
+Fase 1 incluye: parsing del PDF, metadatos, chunking, embeddings e
+indexacion en base vectorial.
+
+
+2. DECISIONES TOMADAS
+---------------------------------------------------------------------
+Plataforma y ejecucion
+  - Lenguaje: C# sobre .NET 8.
+  - Formato: aplicacion de consola (.exe), lanzada MANUALMENTE por un
+    administrador desde un .bat. No requiere IIS ni servicio de Windows.
+  - Servidor: Windows 11, 16 GB de RAM, sin GPU. Red interna.
+  - La interfaz React (ventana del usuario) queda FUERA del alcance de
+    este proyecto. El exe deja los datos listos para que una API los
+    consuma en las Fases 2 y 3.
+  - Una sola corrida a la vez: si hay otra en curso, se rechaza y se
+    muestra un mensaje.
+
+Carpetas y archivos
+  - Carpeta de entrada por defecto: C:\RAG\Tesis\Entrada (configurable).
+  - Los PDF procesados se mueven a la subcarpeta "procesados".
+  - Los que fallan se mueven a la subcarpeta "Error" (con un archivo
+    <nombre>.pdf.error.txt que explica el motivo).
+  - Cada PDF trae un JSON con el MISMO NOMBRE.
+  - Reproceso: se omiten los PDF que no cambiaron (hash SHA-256) y se
+    reemplazan los modificados.
+  - Si falta el JSON o es invalido: no se indexa y va a Error.
+  - Lote mensual de ~5 tesis. Idiomas: espanol e ingles.
+  - Todos los PDF tienen texto seleccionable (no hace falta OCR).
+
+Contenido del PDF
+  - Se ignoran fotos y capturas incrustadas; el resto de la pagina se usa.
+  - Diagramas vectoriales: se ignoran "lo mejor posible" (mejor esfuerzo).
+  - Las tablas se toman como texto.
+  - Se limpian encabezados, pies y numeros de pagina.
+
+Base de datos y embeddings
+  - Base: PostgreSQL + pgvector (sin licencia paga).
+    Se disena y prepara para PostgreSQL, pero TODAVIA NO SE INSTALO.
+  - Embeddings: BGE-M3 local, 1024 dimensiones, ejecutado con ONNX
+    Runtime dentro del exe (sin servicio aparte, sin costo por token).
+  - El estado de la tesis es el ESTADO ACADEMICO y viene en el JSON:
+    en_desarrollo, defendida, aprobada.
+  - URL del PDF: se guarda la ruta interna donde queda el archivo
+    (dentro de "procesados"); mas adelante se puede armar una URL con
+    una ruta base configurable.
+
+Formato del JSON (claves en espanol, una por tesis)
+  {
+    "titulo": "Ecosistema inteligente UCSE DAR",
+    "autores": ["Carignano, Juan Ignacio", "Fontanessi, Pablo"],
+    "director": "Zenobi, Roman",
+    "codirector": null,
+    "anio": 2026,
+    "carrera": "Ingenieria en Informatica",
+    "palabras_clave": ["RAG", "inteligencia artificial", "chatbot"],
+    "estado": "en_desarrollo",
+    "idioma": "es"
+  }
+  Obligatorios: titulo, autores (>=1), director, anio (4 digitos),
+  carrera, palabras_clave (>=1), estado.
+  Opcionales: codirector, idioma ("es" o "en"; si falta se detecta).
+  Se usa "anio" (sin enie) para evitar problemas de codificacion.
+  Ejemplo: samples\ejemplo-tesis.json
+
+
+3. ESTRUCTURA DE LA SOLUCION
+---------------------------------------------------------------------
+Academia.sln
+  src\Academia.Domain          Entidades, enums, modelo/validador del JSON,
+                               interfaz IRunLock.
+  src\Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext,
+                               migracion inicial), PostgresRunLock.
+  src\Academia.Ingestion       Descubrimiento de PDF, hash, mover archivos,
+                               FileRunLock, IngestionRunner (orquestador).
+  src\Academia.Ingestor        El .exe (Program.cs), appsettings.json y
+                               ejecutar-ingesta.bat.
+  tests\Academia.Tests         Pruebas unitarias (xUnit).
+  samples\ejemplo-tesis.json   JSON de ejemplo.
+  dotnet-tools.json            dotnet-ef 8.0.11 como herramienta local.
+
+Paquetes principales: Npgsql.EntityFrameworkCore.PostgreSQL 8.0.11,
+Pgvector.EntityFrameworkCore 0.2.2, Microsoft.EntityFrameworkCore.Design
+8.0.11, Microsoft.Extensions.Hosting 8.0.1,
+Microsoft.Extensions.Logging.Abstractions 8.0.2.
+
+
+4. MODELO DE DATOS (PostgreSQL)
+---------------------------------------------------------------------
+tesis
+  document_id (uuid, PK), titulo, autores (text[], GIN), director,
+  codirector, anio, carrera, palabras_clave (text[], GIN),
+  estado (CHECK: en_desarrollo / defendida / aprobada), idioma,
+  nombre_archivo, ruta_pdf, hash_sha256 (UNICO), version,
+  total_paginas, total_chunks, modelo_embedding, fecha_indexacion,
+  fecha_actualizacion. Indices: carrera, anio, estado, nombre_archivo.
+
+paginas
+  (document_id, numero_pagina) PK, texto.
+  Sirve para la "ventana expandida" (small-to-big) en la Fase 2:
+  se busca por chunk y se devuelve la pagina completa.
+
+chunks
+  chunk_id (PK), document_id (FK, borrado en cascada), indice,
+  pagina_inicio, pagina_fin, seccion, texto, tokens,
+  embedding vector(1024). Indice HNSW con distancia coseno
+  (m=16, ef_construction=64). Unico (document_id, indice).
+
+corridas / corrida_detalle
+  Registro de cada ejecucion: inicio, fin, carpeta, estado, totales
+  (indexadas, omitidas, con error) y resultado por archivo.
+
+Reglas
+  - Borrar o reemplazar una tesis elimina en cascada sus paginas y
+    chunks (base del CRUD vectorial de la Fase 4).
+  - El hash identifica las tesis sin cambios; "version" sube al reemplazar.
+  - "modelo_embedding" evita mezclar vectores de modelos distintos.
+    Si se cambia de modelo hay que reindexar todo.
+  - La migracion "Inicial" ya esta generada (sin necesidad de base).
+
+
+5. PLAN COMPLETO DE LA FASE 1 (PASO A PASO)
+---------------------------------------------------------------------
+PASO 0 - Decisiones y esqueleto de la solucion ........... HECHO
+PASO 1 - Corrida unica, descubrimiento, hash, validacion
+         del JSON y movimiento de archivos ................ HECHO
+PASO 2 - Parsing del PDF (PdfPig) ......................... PENDIENTE
+PASO 3 - Chunking ......................................... PENDIENTE
+PASO 4 - Embeddings con BGE-M3 (ONNX) ..................... PENDIENTE
+PASO 5 - Indexacion transaccional + omitir por hash +
+         mover a procesados ............................... PENDIENTE
+PASO 6 - Registro de corridas, logs y reporte final ....... PENDIENTE
+PASO 7 - Pruebas de integracion y piloto con tesis reales . PENDIENTE
+PASO 8 - Instalacion de PostgreSQL/pgvector y publicacion . PENDIENTE
+
+
+6. DETALLE DE LO HECHO
+---------------------------------------------------------------------
+PASO 0 - Esqueleto y modelo (HECHO)
+  - Solucion .NET 8 con 5 proyectos y referencias entre ellos.
+  - Entidades, enums y esquema EF Core para PostgreSQL + pgvector.
+  - Migracion inicial generada; el SQL fue revisado (vector(1024),
+    HNSW coseno, GIN, CHECK). NO se ejecuto contra una base real.
+  - Modelo del JSON + validador (TesisMetadataValidator) con reglas
+    de campos obligatorios, anio valido, estado permitido e idioma.
+  - 7 pruebas unitarias del validador.
+
+PASO 1 - Ingesta base (HECHO, 18 pruebas pasando en total)
+  Cada corrida del exe hace:
+   1. Crea la carpeta de entrada, "procesados" y "Error" si no existen.
+   2. Toma el lock de corrida unica. Si ya hay otra corrida: mensaje y
+      codigo de salida 2.
+   3. Lista los PDF de la raiz de la carpeta (no relee procesados ni
+      Error) y calcula el SHA-256 de cada uno.
+   4. Si un PDF esta en uso (se esta copiando), lo salta y queda para
+      la proxima corrida.
+   5. Valida el JSON homonimo. Si falta o es invalido, mueve PDF y
+      JSON a Error con un .error.txt con los motivos. Si el nombre ya
+      existe en Error, no sobrescribe: agrega sufijo de fecha.
+   6. Los JSON sin PDF solo se informan en el log (no se mueven).
+   7. Los PDF validos quedan en la carpeta listos para los pasos
+      siguientes.
+  Codigos de salida del exe / .bat:
+      0 = OK | 1 = hubo archivos con error |
+      2 = ya hay una corrida en curso | 3 = fallo inesperado.
+  Lock de corrida unica:
+   - FileRunLock (archivo .ingesta.lock): ACTIVO por defecto, no
+     requiere base.
+   - PostgresRunLock (pg_try_advisory_lock): escrito, se activa con
+     "TipoBloqueo": "Postgres" en appsettings.json. SIN PROBAR
+     contra una base real.
+  Configuracion: src\Academia.Ingestor\appsettings.json
+     Ingestion:CarpetaEntrada / SubcarpetaProcesados / SubcarpetaError /
+     TipoBloqueo, y ConnectionStrings:Academia.
+     La carpeta tambien se puede pasar por linea de comandos:
+     --Ingestion:CarpetaEntrada=D:\ruta
+     La cadena de conexion se puede sobrescribir con la variable de
+     entorno ACADEMIA_CONNECTION.
+  Verificado de punta a punta ejecutando el .exe con una carpeta de
+  prueba (PDF valido, PDF sin JSON -> Error con motivo, codigo 1).
+
+
+7. DETALLE DE LO PENDIENTE
+---------------------------------------------------------------------
+PASO 2 - Parsing con PdfPig
+  - Extraer el texto pagina por pagina conservando el numero de pagina.
+  - Ignorar imagenes incrustadas; para diagramas vectoriales, filtrar
+    por heuristica (mejor esfuerzo). Tablas como texto.
+  - Detectar y quitar encabezados/pies por repeticion entre paginas y
+    quitar numeros de pagina.
+  - Normalizar: guiones de fin de linea, espacios, saltos, Unicode.
+  - Detectar titulos/secciones por tamano de fuente (para "seccion" del
+    chunk) y, opcionalmente, excluir indice/bibliografia.
+  - Control de calidad: paginas vacias, caracteres extranos, texto
+    sospechoso -> marcar para revision.
+  - Detectar idioma si el JSON no lo trae.
+  - Necesita 2 o 3 PDF reales de tesis para validar calidad.
+
+PASO 3 - Chunking
+  - Division recursiva (seccion > parrafo > oracion > palabra).
+  - 500 a 1000 tokens por bloque con ~100 de solapamiento.
+  - Conteo de tokens con el tokenizer compatible con BGE-M3.
+  - Cada chunk guarda document_id, indice, pagina_inicio/fin, seccion
+    y texto. No cortar oraciones; descartar chunks vacios o muy cortos.
+  - Se guarda tambien el texto de cada pagina (tabla "paginas").
+
+PASO 4 - Embeddings con BGE-M3 en ONNX Runtime
+  - Descargar el modelo (~2 GB) y su tokenizer; definir donde se
+    guardan en el servidor (carpeta configurable).
+  - Servicio de embeddings detras de una interfaz (para poder cambiar
+    de modelo), procesando por lotes.
+  - Sin GPU el proceso es lento pero suficiente para ~5 tesis por mes.
+  - Registrar nombre/version del modelo junto a los vectores.
+  - Validar que los vectores sean de 1024 dimensiones.
+
+PASO 5 - Indexacion
+  - Consultar la base por hash: omitir PDF sin cambios; si cambia el
+    contenido de una tesis ya indexada (mismo nombre), reemplazar sus
+    paginas y chunks y subir "version".
+  - Una transaccion por tesis: borrar lo anterior del document_id,
+    insertar tesis + paginas + chunks. Si falla: rollback, el PDF va
+    a Error y no quedan vectores a medias.
+  - Si todo sale bien, mover PDF y JSON a "procesados" y guardar la
+    ruta final en ruta_pdf.
+
+PASO 6 - Corridas, logs y reporte
+  - Registrar cada corrida y el resultado por archivo (tablas
+    corridas y corrida_detalle).
+  - Logs a archivo (por ejemplo con Serilog) ademas de la consola.
+  - Reporte final: indexadas, reemplazadas, omitidas, con error.
+
+PASO 7 - Pruebas y piloto
+  - Pruebas unitarias de limpieza, chunking y validacion.
+  - Prueba de integracion con PostgreSQL + pgvector.
+  - Piloto con 3 a 5 tesis reales: revisar calidad del texto, rangos
+    de pagina, chunks y que reprocesar no duplique vectores.
+  - Busqueda de humo: una consulta vectorial simple para comprobar
+    que lo indexado se recupera.
+  - Criterios de aceptacion: todas las tesis del piloto indexadas,
+    cada chunk con pagina y metadatos, reprocesar no duplica, sin
+    secretos en el codigo.
+
+PASO 8 - PostgreSQL y publicacion
+  - Instalar PostgreSQL 16/17 y la extension pgvector en el servidor
+    (en Windows no viene en el instalador estandar: binarios
+    precompilados, compilacion con Visual Studio Build Tools o Docker).
+  - Aplicar la migracion, pasar TipoBloqueo a "Postgres" y cargar la
+    cadena de conexion de forma segura (variable de entorno).
+  - Publicar el exe self-contained (no requiere instalar .NET) junto
+    con ejecutar-ingesta.bat y appsettings.json.
+
+
+8. RIESGOS Y PUNTOS DE ATENCION
+---------------------------------------------------------------------
+  - La calidad del parsing condiciona todo el RAG: tablas, graficos
+    vectoriales y encabezados deben validarse con tesis reales.
+  - Cambiar el modelo de embeddings obliga a reindexar todo.
+  - El esquema y el lock de PostgreSQL todavia no se probaron contra
+    una base real.
+  - BGE-M3 en CPU es lento; correr la carga inicial en horario
+    tranquilo. Verificar el uso de memoria con tesis largas.
+  - Hay que conseguir el modelo ONNX de BGE-M3 y un tokenizer
+    compatible antes del paso 4.
+  - Guardar siempre pagina_inicio/pagina_fin: sin eso no hay citas con
+    pagina en la Fase 3.
+  - Seguridad: no guardar contrasenas en el repositorio; usar la
+    variable ACADEMIA_CONNECTION y reemplazar "CAMBIAR" en
+    appsettings.json.
+
+
+
+=====================================================================

@@ -25,8 +25,9 @@ investigacion/pdf/*.pdf      --lectura-->       el SHA-256                     c
 - **Identidad del documento:** `actividades.id_act`. El hash sirve para detectar cambios y duplicados (hay PDFs idénticos subidos con distinto nombre).
 - **Enlace para citas (Fases 2/3):** URL base `http://localhost/investigacion` + `documentos.ruta_publica` + `#page=N`
   (ver `EnlacesPdf`). `ruta_publica` es el nombre real del archivo en disco, que puede diferir del de la base por codificación.
-- **Proyectos sin informe final:** en el Paso 3 se indexará además una *ficha* por proyecto (título, resumen, palabras
-  clave, carrera, director), para que el chat pueda decir "existe una investigación sobre X, todavía en curso".
+- **Proyectos sin informe final:** se indexa además una *ficha* por proyecto (título, resumen, carrera, director,
+  integrantes, período y estado), para que el chat pueda decir "existe una investigación sobre X, todavía en curso".
+  Ver el Paso 3.
 - **Actividades mal clasificadas** (por ejemplo, un informe final cargado como AVANCES): quedan afuera; se corrigen en el sistema.
 - **Calidad de metadatos** (copia del 30/11/2026): de 135 proyectos, 132 tienen resumen, 112 tienen equipo cargado y
   solo 18 tienen director. La tabla `palabras_claves` está vacía. Para CU-02, el filtro por "autor" debe usar
@@ -90,10 +91,12 @@ Academia.slnx
 src/Academia.Domain          Entidades (Proyecto, Documento, Pagina, Chunk, Corrida) y enums
 src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia+hash, bloqueo;
                              Extraccion/ con la lectura y limpieza de PDF del Paso 2
+                             Fragmentacion/ con los fragmentos y las fichas del Paso 3
 src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
-db/esquema-inicial.sql       Script SQL idempotente generado desde la migración
+db/esquema-inicial.sql       Script SQL idempotente generado desde las migraciones
+herramientas/entorno-dev     Instalación portable de las bases y descarga del modelo
 ```
 
 ## Requisitos
@@ -119,7 +122,12 @@ Además carga la copia `investiga_20261130.sql`, crea el usuario MySQL de solo l
 powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\instalar-entorno-dev.ps1
 powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\iniciar-bases.ps1   # tras reiniciar la PC
 powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\detener-bases.ps1
+powershell -ExecutionPolicy Bypass -File herramientas\entorno-dev\descargar-modelo.ps1  # tokenizador de BGE-M3
 ```
+
+`descargar-modelo.ps1` baja los archivos del modelo BGE-M3 desde el repositorio oficial `BAAI/bge-m3` de Hugging
+Face (licencia MIT) a `C:\AcademIA\modelos\bge-m3` y verifica su SHA-256. Por ahora solo el tokenizador
+(`sentencepiece.bpe.model`, 5 MB); el Paso 4 agrega el modelo ONNX.
 
 Las bases corren como procesos del usuario, no como servicios. Para instalarlas como servicio de Windows hacen falta
 permisos de administrador (Paso 8). El servidor original de la base es MySQL 5.5: hay que confirmar la compatibilidad
@@ -137,6 +145,11 @@ del conector en el piloto (Paso 7).
 | `Ingesta:ExtensionesPermitidas` | Por defecto `[".pdf"]`. |
 | `Ingesta:IntervaloVigilanciaSegundos` | Por defecto 120. |
 | `Ingesta:SegundosEstabilidadArchivo` | Por defecto 10. |
+| `Fragmentacion:TokensObjetivo` | Tamaño buscado de cada fragmento. Por defecto 400. |
+| `Fragmentacion:TokensSolapamiento` | Tokens que se repiten entre fragmentos consecutivos de una sección. Por defecto 70. |
+| `Fragmentacion:TokensMinimos` | Por debajo de esto un fragmento no se cierra al cambiar de sección. Por defecto 80. |
+| `Fragmentacion:TokensMaximosOracion` | Una oración más larga se corta por palabras. Por defecto 300. |
+| `Modelo:Carpeta` | Archivos del modelo BGE-M3. Por defecto `C:\AcademIA\modelos\bge-m3`. |
 
 Las contraseñas **no** van en el archivo: se definen como variables de entorno
 `ConnectionStrings__Indice` y `ConnectionStrings__Investigaciones`. Cualquier clave también se puede
@@ -172,15 +185,15 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 |------|-------------|--------|
 | 0 | Esqueleto, modelo de datos y migración | Hecho |
 | 1 | Sincronización con MySQL, detección de cambios, copia, corridas | Hecho. Probado contra las bases reales: 73 nuevos en la primera corrida, 73 sin cambios en la segunda |
-| 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | En curso (ver abajo) |
-| 3 | Chunking (~400 tokens, solapamiento 60-80, encabezado de contexto) + ficha por proyecto | Pendiente |
+| 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | Hecho (falta conectarlo a la corrida en el Paso 5) |
+| 3 | Chunking (~400 tokens, solapamiento 70, encabezado de contexto) + ficha por proyecto | Hecho (falta conectarlo a la corrida en el Paso 5) |
 | 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Pendiente |
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Pendiente |
 | 6 | Reporte de corridas | Parcial (tablas y log hechos en el Paso 1) |
 | 7 | Integración con PostgreSQL/MySQL reales y piloto | Pendiente |
 | 8 | Instalación y publicación en el servidor | Pendiente |
 
-## Paso 2: extracción de texto (en curso)
+## Paso 2: extracción de texto
 
 Código en `src/Academia.Ingestion/Extraccion/`. Todavía no está conectado a la corrida: por ahora solo se usa en el
 modo de revisión, que lee las copias de `CarpetaDatos\documentos` y escribe un reporte para revisarlo a mano.
@@ -275,12 +288,74 @@ en 447. También se enmascaran las direcciones y teléfonos de oficinas pública
 - [x] Datos personales: se enmascaran antes de indexar.
 - [ ] Conectar la extracción con la indexación (se guarda en el Paso 5, junto con las páginas y los chunks).
 
+## Paso 3: fragmentos y fichas
+
+Código en `src/Academia.Ingestion/Fragmentacion/`. Igual que el Paso 2, todavía no está conectado a la corrida: el
+Paso 5 guarda los fragmentos en la tabla `chunks`. Por ahora se revisa con:
+
+```bat
+Academia.Ingestor.exe --revisar-fragmentos
+Academia.Ingestor.exe --revisar-fragmentos --Revision:Filtro=363
+```
+
+Deja en `CarpetaDatos\revision-fragmentos\` un `.txt` por informe (cada fragmento con su encabezado, páginas y
+tokens, y al final los descartados), `fichas.txt` con las 135 fichas y `resumen.csv`. Lee documentos y proyectos de
+PostgreSQL y no escribe en la base.
+
+### Qué hace, paso a paso
+
+1. **`Fragmentador`** recorre los bloques del Paso 2 en orden de lectura:
+   - Los títulos marcan la sección. Se guardan los dos últimos niveles: "4 Marco teórico > 4.6 El turismo rural".
+   - Una sección nueva empieza un fragmento nuevo, salvo que el actual tenga menos de 80 tokens.
+   - Divide los párrafos en oraciones, sin cortar en abreviaturas ("Dr.", "pág.", "et al.") ni en iniciales
+     ("Hernández, R. (2014)"). Una oración de más de 300 tokens (tablas volcadas como texto) se corta por palabras.
+   - Acumula oraciones hasta 400 tokens. Al cortar, el fragmento siguiente repite las últimas oraciones del
+     anterior, hasta 70 tokens. No hay solapamiento entre secciones distintas.
+   - El último fragmento, si es muy corto, se une al anterior.
+   - No usa el índice ni la bibliografía. Descarta los fragmentos que son tablas numéricas, restos de índice (puntos
+     guía) o casi sin letras.
+   - Cada fragmento guarda sus páginas (para el enlace `#page=N`) y un **encabezado de contexto**:
+     ```
+     Proyecto: LA NARRATIVA TRANSMEDIA EN LA PROMOCION DEL TURISMO RURAL EN RAMONA (DEPARTAMENTO CASTELLANOS) EN LOS ANOS DE POSPANDEMIA (2024)
+     Carrera: LIC. EN COMUNICACION SOCIAL
+     Sección: 4 MARCO TEÓRICO 4.1 Un mundo digital > 4.4 Turismo de cercanía y sustentable
+     ```
+     El encabezado se antepone al texto para el embedding y la búsqueda léxica, pero la cita muestra solo el texto.
+2. **`FichaProyecto`** arma una ficha por proyecto con los datos de MySQL: título, tipo, convocatoria, carrera,
+   director, integrantes, período, estado y resumen (con los datos personales enmascarados). El estado solo dice
+   "en curso" si la fecha de fin todavía no pasó; si pasó y no hay informe, dice "sin informe final cargado".
+3. **`ContadorTokensBgeM3`** cuenta los tokens con el tokenizador real de BGE-M3 (`Microsoft.ML.Tokenizers`), así el
+   tamaño es exacto.
+
+### Esquema (migración `Paso3FichasYContexto`)
+
+Los fragmentos y las fichas van en la misma tabla `chunks`, para que la Fase 2 los busque con una sola consulta:
+
+- `tipo`: `fragmento` o `ficha`.
+- `id_inv`: proyecto, en los dos casos.
+- `documento_id`, `pagina_inicio` y `pagina_fin`: solo en los fragmentos. Un CHECK lo garantiza.
+- `contexto`: el encabezado.
+- `tsv`: ahora se genera sobre `contexto` + `texto`.
+- Un índice único garantiza una sola ficha por proyecto.
+
+### Resultados (73 informes finales y 135 proyectos)
+
+- **5.229 fragmentos** en 57 s (casi todo el tiempo es la extracción del Paso 2). En promedio tienen 319 tokens:
+  3.826 tienen entre 300 y 450, y 1.384 entre 80 y 300 (secciones cortas).
+- **32 descartados:** 16 restos de índice, 14 tablas numéricas y 2 casi sin letras. Todos correctos al revisarlos.
+- 171 fragmentos sin sección: están antes del primer título o son de los informes sin títulos (300 y 330).
+- **135 fichas** (mediana de 365 tokens; 6 superan los 1.000 por resúmenes largos, y la mayor tiene 2.672). Estado:
+  73 finalizados con informe, 13 en curso, 32 sin informe con la fecha de fin vencida y 17 sin informe ni fecha de
+  fin.
+- Se corrigieron dos títulos de MySQL con entidades HTML mal guardadas ("A&NTILDEO" → "AÑO").
+- **Calidad de los datos de origen:** muchos títulos y resúmenes están en mayúsculas y sin tildes, y a veces sin
+  eñe ("ANOS", "durante el ano 2010"). La búsqueda semántica lo tolera, pero la léxica no encuentra "año" en
+  "ano". Se corrige en el sistema.
+
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
-- [ ] Paso 3: chunking por sección usando los títulos del Paso 2, excluyendo índice y bibliografía, y descartando
-      chunks que sean solo números de tablas. Ficha por proyecto (título, resumen, equipo, carrera), también para los
-      62 proyectos sin informe final.
+- [x] Paso 3: fragmentos por sección y ficha por proyecto.
 - [ ] Paso 4: embeddings BGE-M3 en ONNX (CPU), medir el tiempo de los 73 documentos en la PC de la demo.
 - [ ] Paso 5: indexación transaccional `pendiente` → `indexado`, que guarde páginas y chunks y conecte el disparo.
 - [ ] Paso 6: reporte de corridas.

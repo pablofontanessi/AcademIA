@@ -1,8 +1,9 @@
-﻿using Academia.Domain;
+using Academia.Domain;
 using Academia.Infrastructure;
 using Academia.Infrastructure.Persistencia;
 using Academia.Ingestion;
 using Academia.Ingestion.Extraccion;
+using Academia.Ingestion.Fragmentacion;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,13 +18,16 @@ using Serilog;
 //   Academia.Ingestor.exe --migrar     crea/actualiza el esquema en PostgreSQL y termina
 //   Academia.Ingestor.exe --revisar-extraccion [--Revision:Filtro=texto]
 //                                      extrae las copias de los PDF a CarpetaDatos\revision (.txt + resumen.csv)
+//   Academia.Ingestor.exe --revisar-fragmentos [--Revision:Filtro=texto]
+//                                      fragmenta los informes y arma las fichas en CarpetaDatos\revision-fragmentos
 // Cualquier valor de appsettings.json se puede pasar como --Seccion:Clave=valor
 // o como variable de entorno Seccion__Clave (ej. ConnectionStrings__Indice).
 
 var vigilar = args.Contains("--vigilar", StringComparer.OrdinalIgnoreCase);
 var migrar = args.Contains("--migrar", StringComparer.OrdinalIgnoreCase);
 var revisarExtraccion = args.Contains("--revisar-extraccion", StringComparer.OrdinalIgnoreCase);
-string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion"];
+var revisarFragmentos = args.Contains("--revisar-fragmentos", StringComparer.OrdinalIgnoreCase);
+string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos"];
 var argsConfig = args.Where(a => !modos.Contains(a, StringComparer.OrdinalIgnoreCase)).ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -50,6 +54,13 @@ builder.Services.AddSingleton<IRunLock>(sp => new FileRunLock(sp.GetRequiredServ
 builder.Services.AddScoped<IngestionRunner>();
 builder.Services.AddSingleton<IExtractorTexto, ExtractorPdfPig>();
 builder.Services.AddSingleton<RevisionExtraccion>();
+builder.Services.Configure<OpcionesFragmentacion>(builder.Configuration.GetSection(OpcionesFragmentacion.Seccion));
+builder.Services.Configure<OpcionesModelo>(builder.Configuration.GetSection(OpcionesModelo.Seccion));
+builder.Services.AddSingleton<IContadorTokens>(sp =>
+    new ContadorTokensBgeM3(sp.GetRequiredService<IOptions<OpcionesModelo>>().Value.RutaTokenizador));
+builder.Services.AddSingleton(sp => new Fragmentador(
+    sp.GetRequiredService<IContadorTokens>(), sp.GetRequiredService<IOptions<OpcionesFragmentacion>>().Value));
+builder.Services.AddSingleton<RevisionFragmentacion>();
 
 try
 {
@@ -83,6 +94,21 @@ try
         var filtro = builder.Configuration["Revision:Filtro"];
         var errores = host.Services.GetRequiredService<RevisionExtraccion>()
             .Ejecutar(opcionesIngesta.CarpetaDocumentos, salida, filtro, CancellationToken.None);
+        return errores == 0 ? (int)CodigoSalida.Ok : (int)CodigoSalida.ConErrores;
+    }
+
+    if (revisarFragmentos)
+    {
+        // Control de calidad del Paso 3: lee documentos y proyectos de PostgreSQL, no escribe en la base.
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AcademiaDbContext>();
+        var documentos = await db.Documentos.AsNoTracking().Include(d => d.Proyecto)
+            .Where(d => d.Estado == EstadoDocumento.Pendiente || d.Estado == EstadoDocumento.Indexado)
+            .ToListAsync();
+        var proyectos = await db.Proyectos.AsNoTracking().ToListAsync();
+        var salida = Path.Combine(opcionesIngesta.CarpetaDatos, "revision-fragmentos");
+        var errores = host.Services.GetRequiredService<RevisionFragmentacion>()
+            .Ejecutar(documentos, proyectos, salida, builder.Configuration["Revision:Filtro"], CancellationToken.None);
         return errores == 0 ? (int)CodigoSalida.Ok : (int)CodigoSalida.ConErrores;
     }
 

@@ -19,7 +19,10 @@ public class EsquemaTests
     [InlineData("CREATE EXTENSION IF NOT EXISTS unaccent")]
     [InlineData("embedding vector(1024)")]
     [InlineData("USING hnsw (embedding vector_cosine_ops)")]
-    [InlineData("tsv tsvector GENERATED ALWAYS AS (to_tsvector('es_unaccent', texto)) STORED")]
+    [InlineData("tsv tsvector GENERATED ALWAYS AS (to_tsvector('es_unaccent', contexto || ' ' || texto)) STORED")]
+    [InlineData("tipo IN ('fragmento', 'ficha')")]
+    [InlineData("CREATE UNIQUE INDEX ux_chunks_ficha_por_proyecto ON chunks (id_inv) WHERE tipo = 'ficha'")]
+    [InlineData("REFERENCES proyectos (id_inv) ON DELETE CASCADE")]
     [InlineData("CREATE UNIQUE INDEX \"IX_documentos_id_act\" ON documentos (id_act)")]
     [InlineData("CREATE INDEX \"IX_documentos_hash_sha256\" ON documentos (hash_sha256)")] // no unico: puede haber duplicados
     [InlineData("estado IN ('pendiente', 'indexado', 'error', 'duplicado', 'baja')")]
@@ -49,11 +52,22 @@ public class EsquemaTests
     public void La_migracion_inicial_crea_la_configuracion_de_texto_antes_de_las_tablas()
     {
         using var db = new AcademiaDbContext(DependencyInjection.OpcionesDbContext("Host=localhost;Database=x;Username=x;Password=x"));
-        Assert.Single(db.Database.GetMigrations());
+        Assert.StartsWith("20261210214109_Inicial", db.Database.GetMigrations().First());
         var migrador = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
         var sql = migrador.GenerateScript();
         var config = sql.IndexOf("CREATE TEXT SEARCH CONFIGURATION es_unaccent", StringComparison.Ordinal);
         var chunks = sql.IndexOf("CREATE TABLE chunks", StringComparison.Ordinal);
         Assert.True(config >= 0 && config < chunks);
+    }
+
+    [Fact]
+    public void La_migracion_del_paso_3_agrega_contexto_antes_de_recrear_la_columna_tsv()
+    {
+        using var db = new AcademiaDbContext(DependencyInjection.OpcionesDbContext("Host=localhost;Database=x;Username=x;Password=x"));
+        var migrador = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        var sql = migrador.GenerateScript("20261210214109_Inicial", "20261213213856_Paso3FichasYContexto");
+        var contexto = sql.IndexOf("ADD contexto text", StringComparison.Ordinal);
+        var tsv = sql.IndexOf("ADD tsv tsvector", StringComparison.Ordinal);
+        Assert.True(contexto >= 0 && contexto < tsv);
     }
 }

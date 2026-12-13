@@ -43,3 +43,12 @@ public enum ModoCorrida
     Manual,
     Vigilancia
 }
+
+/// <summary>Que representa un chunk del indice.</summary>
+public enum TipoChunk
+{
+    /// <summary>Fragmento del texto de un informe final (tiene documento y paginas).</summary>
+    Fragmento,
+    /// <summary>Ficha del proyecto armada con los metadatos de MySQL (una por proyecto, sin documento).</summary>
+    Ficha
+}
