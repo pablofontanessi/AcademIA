@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
   Inicia PostgreSQL y MariaDB del entorno portable (instalar-entorno-dev.ps1). Sin administrador.
+  -SinMariaDb: solo PostgreSQL (cuando el ingestor lee el MySQL del propio sitio PHP).
 #>
-param([string]$Raiz = 'C:\AcademIA', [int]$PuertoPostgres = 5432, [int]$PuertoMariaDb = 3306)
+param([string]$Raiz = 'C:\AcademIA', [int]$PuertoPostgres = 5432, [int]$PuertoMariaDb = 3306, [switch]$SinMariaDb)
 $ErrorActionPreference = 'Stop'
 
 function Test-Puerto([int]$puerto) {
@@ -21,7 +22,9 @@ if (Test-Puerto $PuertoPostgres) {
     if ($LASTEXITCODE -ne 0) { throw "No se pudo iniciar PostgreSQL. Ver $logs\postgresql.log" }
 }
 
-if (Test-Puerto $PuertoMariaDb) {
+if ($SinMariaDb) {
+    Write-Host 'MariaDB no se inicia (-SinMariaDb).'
+} elseif (Test-Puerto $PuertoMariaDb) {
     Write-Host "MariaDB ya esta corriendo (puerto $PuertoMariaDb)."
 } else {
     $ini = Join-Path $Raiz 'mariadb-data\my.ini'

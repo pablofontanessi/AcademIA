@@ -22,7 +22,9 @@ param(
     [string]$VersionPostgres = '16',
     [string]$VersionMariaDb = '11.4.14',
     [int]$PuertoPostgres = 5432,
-    [int]$PuertoMariaDb = 3306
+    [int]$PuertoMariaDb = 3306,
+    # No instala ni inicia MariaDB: el ingestor lee el MySQL del sitio (ver herramientas\demo\instalar-demo.ps1 -MySqlDelSitio).
+    [switch]$SinMariaDb
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,8 +76,8 @@ function Wait-Puerto([int]$puerto, [string]$nombre, [int]$segundos = 60) {
 # ---------------------------------------------------------------------------------------------
 Write-Paso "Carpetas en $Raiz"
 foreach ($d in $dir.Values) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-if (-not (Test-Path $dumpOriginal)) { throw "No se encontro el dump: $dumpOriginal" }
-if (-not (Test-Path $sitio)) { throw "No se encontro la carpeta del sitio: $sitio" }
+if (-not $SinMariaDb -and -not (Test-Path $dumpOriginal)) { throw "No se encontro el dump: $dumpOriginal" }
+if (-not $SinMariaDb -and -not (Test-Path $sitio)) { throw "No se encontro la carpeta del sitio: $sitio" }
 
 if (Test-Path $archivoCredenciales) {
     $cred = Get-Content $archivoCredenciales -Raw | ConvertFrom-Json
@@ -138,72 +140,79 @@ Remove-Item Env:\PGPASSWORD
 Write-Host "PostgreSQL listo en el puerto $PuertoPostgres (pgvector $versionVector)."
 
 # ---------------------------------------------------------------------------------------------
-Write-Paso "MariaDB $VersionMariaDb"
-if (-not (Test-Path (Join-Path $mariaBin 'mariadbd.exe'))) {
-    $info = Invoke-RestMethod "https://downloads.mariadb.org/rest-api/mariadb/$VersionMariaDb/"
-    $nombreZip = "mariadb-$VersionMariaDb-winx64.zip"
-    $archivo = $info.release_data.$VersionMariaDb.files | Where-Object { $_.file_name -eq $nombreZip } | Select-Object -First 1
-    if (-not $archivo) { throw "No se encontro $nombreZip en downloads.mariadb.org." }
-    $zip = Join-Path $dir.Descargas $nombreZip
-    if (-not (Test-Path $zip)) {
-        Write-Host "Descargando $nombreZip..."
-        Invoke-WebRequest -UseBasicParsing -Uri ($archivo.file_download_url -replace '^http:', 'https:') -OutFile $zip
+# -SinMariaDb: el ingestor lee el MySQL del propio sitio (por ejemplo, WampServer en el puerto 3306).
+if (-not $SinMariaDb) {
+    Write-Paso "MariaDB $VersionMariaDb"
+    if (-not (Test-Path (Join-Path $mariaBin 'mariadbd.exe'))) {
+        $info = Invoke-RestMethod "https://downloads.mariadb.org/rest-api/mariadb/$VersionMariaDb/"
+        $nombreZip = "mariadb-$VersionMariaDb-winx64.zip"
+        $archivo = $info.release_data.$VersionMariaDb.files | Where-Object { $_.file_name -eq $nombreZip } | Select-Object -First 1
+        if (-not $archivo) { throw "No se encontro $nombreZip en downloads.mariadb.org." }
+        $zip = Join-Path $dir.Descargas $nombreZip
+        if (-not (Test-Path $zip)) {
+            Write-Host "Descargando $nombreZip..."
+            Invoke-WebRequest -UseBasicParsing -Uri ($archivo.file_download_url -replace '^http:', 'https:') -OutFile $zip
+        }
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($hash -ne $archivo.checksum.sha256sum) {
+            Remove-Item $zip -Force
+            throw "SHA-256 de $nombreZip no coincide (esperado $($archivo.checksum.sha256sum), obtenido $hash). Se borro la descarga."
+        }
+        Write-Host 'SHA-256 verificado.'
+        $tmp = Join-Path $Raiz 'tmp-mariadb'
+        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+        Expand-Archive -Path $zip -DestinationPath $tmp
+        $interior = Get-ChildItem $tmp -Directory | Select-Object -First 1
+        if (Test-Path $dir.MariaDb) { Remove-Item $dir.MariaDb -Recurse -Force }
+        Move-Item $interior.FullName $dir.MariaDb
+        Remove-Item $tmp -Recurse -Force
     }
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($hash -ne $archivo.checksum.sha256sum) {
-        Remove-Item $zip -Force
-        throw "SHA-256 de $nombreZip no coincide (esperado $($archivo.checksum.sha256sum), obtenido $hash). Se borro la descarga."
+
+    $miIni = Join-Path $dir.MariaDbData 'my.ini'
+    if (-not (Test-Path $miIni)) {
+        Write-Host 'Inicializando el directorio de datos...'
+        Remove-Item $dir.MariaDbData -Recurse -Force -ErrorAction SilentlyContinue
+        Invoke-Nativo (Join-Path $mariaBin 'mariadb-install-db.exe') @("--datadir=$($dir.MariaDbData)",
+            "--password=$($cred.mariadb_root)", "--port=$PuertoMariaDb") 'mariadb-install-db'
     }
-    Write-Host 'SHA-256 verificado.'
-    $tmp = Join-Path $Raiz 'tmp-mariadb'
-    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-    Expand-Archive -Path $zip -DestinationPath $tmp
-    $interior = Get-ChildItem $tmp -Directory | Select-Object -First 1
-    if (Test-Path $dir.MariaDb) { Remove-Item $dir.MariaDb -Recurse -Force }
-    Move-Item $interior.FullName $dir.MariaDb
-    Remove-Item $tmp -Recurse -Force
-}
 
-$miIni = Join-Path $dir.MariaDbData 'my.ini'
-if (-not (Test-Path $miIni)) {
-    Write-Host 'Inicializando el directorio de datos...'
-    Remove-Item $dir.MariaDbData -Recurse -Force -ErrorAction SilentlyContinue
-    Invoke-Nativo (Join-Path $mariaBin 'mariadb-install-db.exe') @("--datadir=$($dir.MariaDbData)",
-        "--password=$($cred.mariadb_root)", "--port=$PuertoMariaDb") 'mariadb-install-db'
-}
+    if (-not (Test-Puerto $PuertoMariaDb)) {
+        Write-Host 'Iniciando MariaDB...'
+        Start-Process -FilePath (Join-Path $mariaBin 'mariadbd.exe') -ArgumentList "--defaults-file=`"$miIni`"", '--console' `
+            -WindowStyle Hidden -RedirectStandardError (Join-Path $dir.Logs 'mariadb.log') -RedirectStandardOutput (Join-Path $dir.Logs 'mariadb.out.log')
+        Wait-Puerto $PuertoMariaDb 'MariaDB'
+    }
 
-if (-not (Test-Puerto $PuertoMariaDb)) {
-    Write-Host 'Iniciando MariaDB...'
-    Start-Process -FilePath (Join-Path $mariaBin 'mariadbd.exe') -ArgumentList "--defaults-file=`"$miIni`"", '--console' `
-        -WindowStyle Hidden -RedirectStandardError (Join-Path $dir.Logs 'mariadb.log') -RedirectStandardOutput (Join-Path $dir.Logs 'mariadb.out.log')
-    Wait-Puerto $PuertoMariaDb 'MariaDB'
+    $mariadb = Join-Path $mariaBin 'mariadb.exe'
+    $raizMaria = @('-h', '127.0.0.1', '-P', "$PuertoMariaDb", '-u', 'root', "--password=$($cred.mariadb_root)")
+    $existeInvestiga = & $mariadb @raizMaria -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'investiga'"
+    if ($existeInvestiga -ne '1') {
+        Write-Host 'Cargando investiga_20261130.sql...'
+        $dump = Join-Path $dir.Descargas 'investiga.sql'
+        Copy-Item $dumpOriginal $dump -Force
+        Invoke-Nativo $mariadb ($raizMaria + @('-e', 'CREATE DATABASE investiga CHARACTER SET latin1 COLLATE latin1_swedish_ci')) 'Crear base investiga'
+        Invoke-Nativo $mariadb ($raizMaria + @('--default-character-set=utf8mb4', 'investiga', '-e', "source $($dump -replace '\\', '/')")) 'Cargar el dump'
+    }
+    # Ojo: en PowerShell la coma tiene mas precedencia que '+'; armar el SQL aparte para que sea un solo argumento.
+    $sqlUsuario = "CREATE USER IF NOT EXISTS 'academia_lectura'@'localhost' IDENTIFIED BY '$($cred.mariadb_lectura)'; " +
+        "ALTER USER 'academia_lectura'@'localhost' IDENTIFIED BY '$($cred.mariadb_lectura)'; " +
+        "GRANT SELECT ON investiga.* TO 'academia_lectura'@'localhost'; FLUSH PRIVILEGES;"
+    Invoke-Nativo $mariadb ($raizMaria + @('-e', $sqlUsuario)) 'Crear usuario de solo lectura'
+    $conteo = & $mariadb @raizMaria -N -e "SELECT CONCAT((SELECT COUNT(*) FROM investiga.investigaciones), ' investigaciones, ', (SELECT COUNT(*) FROM investiga.actividades WHERE actividad = 'FINALIZACION' AND ruta_pdf IS NOT NULL), ' informes finales')"
+    Write-Host "MariaDB listo en el puerto $PuertoMariaDb ($conteo)."
+} else {
+    Write-Paso 'MariaDB: se omite (-SinMariaDb). El ingestor va a leer el MySQL del sitio.'
 }
-
-$mariadb = Join-Path $mariaBin 'mariadb.exe'
-$raizMaria = @('-h', '127.0.0.1', '-P', "$PuertoMariaDb", '-u', 'root', "--password=$($cred.mariadb_root)")
-$existeInvestiga = & $mariadb @raizMaria -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'investiga'"
-if ($existeInvestiga -ne '1') {
-    Write-Host 'Cargando investiga_20261130.sql...'
-    $dump = Join-Path $dir.Descargas 'investiga.sql'
-    Copy-Item $dumpOriginal $dump -Force
-    Invoke-Nativo $mariadb ($raizMaria + @('-e', 'CREATE DATABASE investiga CHARACTER SET latin1 COLLATE latin1_swedish_ci')) 'Crear base investiga'
-    Invoke-Nativo $mariadb ($raizMaria + @('--default-character-set=utf8mb4', 'investiga', '-e', "source $($dump -replace '\\', '/')")) 'Cargar el dump'
-}
-# Ojo: en PowerShell la coma tiene mas precedencia que '+'; armar el SQL aparte para que sea un solo argumento.
-$sqlUsuario = "CREATE USER IF NOT EXISTS 'academia_lectura'@'localhost' IDENTIFIED BY '$($cred.mariadb_lectura)'; " +
-    "ALTER USER 'academia_lectura'@'localhost' IDENTIFIED BY '$($cred.mariadb_lectura)'; " +
-    "GRANT SELECT ON investiga.* TO 'academia_lectura'@'localhost'; FLUSH PRIVILEGES;"
-Invoke-Nativo $mariadb ($raizMaria + @('-e', $sqlUsuario)) 'Crear usuario de solo lectura'
-$conteo = & $mariadb @raizMaria -N -e "SELECT CONCAT((SELECT COUNT(*) FROM investiga.investigaciones), ' investigaciones, ', (SELECT COUNT(*) FROM investiga.actividades WHERE actividad = 'FINALIZACION' AND ruta_pdf IS NOT NULL), ' informes finales')"
-Write-Host "MariaDB listo en el puerto $PuertoMariaDb ($conteo)."
 
 # ---------------------------------------------------------------------------------------------
 Write-Paso 'Variables de entorno del usuario para el ingestor'
 $variables = @{
     'ConnectionStrings__Indice'          = "Host=localhost;Port=$PuertoPostgres;Database=academia;Username=academia;Password=$($cred.postgres_academia)"
-    'ConnectionStrings__Investigaciones' = "Server=localhost;Port=$PuertoMariaDb;Database=investiga;User ID=academia_lectura;Password=$($cred.mariadb_lectura)"
-    'Ingesta__RaizSitio'                 = $sitio
     'Ingesta__CarpetaDatos'              = $dir.Datos
+}
+if (-not $SinMariaDb) {
+    $variables['ConnectionStrings__Investigaciones'] = "Server=localhost;Port=$PuertoMariaDb;Database=investiga;User ID=academia_lectura;Password=$($cred.mariadb_lectura)"
+    $variables['Ingesta__RaizSitio'] = $sitio
 }
 foreach ($v in $variables.GetEnumerator()) {
     [Environment]::SetEnvironmentVariable($v.Key, $v.Value, 'User')

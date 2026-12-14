@@ -82,7 +82,7 @@ corrida se aborta, para no dar de baja todo el índice por un error de conexión
 El sitio PHP no se modifica, así que el ingestor **consulta MySQL periódicamente** y detecta
 cuando se carga un PDF en una actividad FINALIZACION:
 
-- `vigilar-ingesta.bat` → modo `--vigilar`, consulta cada `IntervaloVigilanciaSegundos` (120 por defecto). Para la demo, se puede programar en el Programador de tareas de Windows con el disparador "Al iniciar el sistema".
+- `vigilar-ingesta.bat` → modo `--vigilar`, consulta cada `IntervaloVigilanciaSegundos` (120 por defecto). En la PC de la demo lo deja corriendo la tarea programada que registra `instalar-demo.ps1` al iniciar sesión (ver [Paso 8](#paso-8-instalación-en-la-pc-de-la-demo)). Desde que se carga un informe final hasta que es consultable pasan unos 70 segundos.
 - `ejecutar-ingesta.bat` → una sola corrida (manual o programada).
 
 Cada ciclo sin cambios solo hace dos consultas y compara tamaño y fecha de unos 70 archivos: es liviano.
@@ -104,6 +104,7 @@ src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
 db/esquema-inicial.sql       Script SQL idempotente generado desde las migraciones
 herramientas/entorno-dev     Instalación portable de las bases y descarga del modelo
+herramientas/demo            Instalación en la PC de la demo: ingestor publicado, tarea programada, detener, desinstalar
 ```
 
 ## Requisitos
@@ -221,7 +222,7 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Hecho |
 | 6 | Registro de corridas, logs y reporte final | Hecho |
 | 7 | Integración con PostgreSQL/MySQL reales y piloto | Hecho: criterios de aceptación OK, 39 de 39 consultas con el proyecto esperado entre los 5 primeros |
-| 8 | Instalación y publicación en el servidor | Pendiente |
+| 8 | Instalación y publicación en el servidor | Hecho: instalador sin administrador, tarea al iniciar sesión, disparo probado de punta a punta (~70 s) |
 
 ## Paso 2: extracción de texto
 
@@ -649,6 +650,137 @@ de bases de datos, antes que el esperado.
   búsqueda por significado lo compensa.
 - 44 consultas es una muestra chica. Los umbrales hay que revisarlos con consultas reales en la Fase 2.
 
+## Paso 8: instalación en la PC de la demo
+
+Scripts en `herramientas/demo/`. Todo se instala en `C:\AcademIA` **sin permisos de administrador**, así que sirve
+para una PC con Windows 10/11 sin acceso de administrador.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos
+```
+
+### Qué hace `instalar-demo.ps1`
+
+1. **Bases:** PostgreSQL 16 + pgvector y MariaDB con la copia de la base del sitio (`instalar-entorno-dev.ps1`).
+2. **Modelo:** BGE-M3 verificado con su hash (`descargar-modelo.ps1`).
+3. **Ingestor:** lo publica *self-contained* en `C:\AcademIA\ingestor` (135 MB, no hace falta instalar .NET). Junto
+   al `.exe` quedan `ejecutar-ingesta.bat`, `vigilar-ingesta.bat`, `reporte-ingesta.bat`, `consultar-indice.bat`
+   y las consultas del piloto.
+4. **Configuración:** en variables de entorno del usuario (las contraseñas nunca van al `appsettings.json`).
+5. **Esquema y verificación:** `--migrar` y `--verificar-modelo`.
+6. **Tarea programada `\AcademIA\AcademIA`:** se ejecuta al iniciar sesión, sin ventana. Corre
+   `C:\AcademIA\scripts\iniciar-academia.ps1`, que inicia las bases (con reintentos) y deja el ingestor en modo
+   vigilancia. Si el ingestor se cae, lo vuelve a iniciar a los 5 minutos. No tiene límite de tiempo y sigue con la
+   notebook a batería. Si el índice está vacío, la primera vuelta hace la carga inicial.
+
+Se puede ejecutar de nuevo para actualizar el ingestor: detiene el que está corriendo, reemplaza los archivos y
+vuelve a iniciar la tarea. Lo ya instalado (bases, modelo) se saltea.
+
+| Parámetro | Para qué |
+|---|---|
+| `-RaizSitio` | Carpeta `investigacion` del sitio PHP. Por defecto, la de `Proyecto UCSE` del repositorio. |
+| `-UrlBaseSitio` | URL del sitio para los enlaces (por defecto `http://localhost/investigacion`). |
+| `-EnlacesALosArchivos` | Si el sitio PHP no está publicado en la PC: los enlaces abren el PDF directo desde la carpeta (`file:///...pdf#page=N`), en la página citada. |
+| `-MySqlDelSitio` | Cadena de conexión al MySQL del propio sitio (usuario de solo lectura). La MariaDB propia no se inicia. Hace falta, por ejemplo, con WampServer, que también usa el puerto 3306. |
+| `-Publicacion` | Carpeta con el ingestor ya publicado en otra PC, si la de la demo no tiene el SDK de .NET. |
+| `-CacheEmbeddings` | `cache-bge-m3.bin` de otra PC: la carga inicial pasa de unas 2 horas a minutos, porque no recalcula vectores. |
+| `-SinTarea`, `-SinVerificar` | Para no registrar la tarea o no verificar el modelo. |
+
+**Otros scripts** (quedan copiados en `C:\AcademIA\scripts`):
+- `detener-academia.ps1`: detiene la tarea, el ingestor y las bases. `-DejarBases` detiene solo el ingestor.
+  Cortar una indexación a la mitad es seguro.
+- `desinstalar-demo.ps1`: detiene todo y borra la tarea. `-BorrarTodo` además borra las variables de entorno y
+  `C:\AcademIA`. No toca el sitio PHP.
+
+### Instalación en esta PC (14/12/2026)
+
+- Instalado con `-EnlacesALosArchivos`, porque esta PC no tiene WampServer ni otro servidor web en el puerto 80.
+- `--verificar-modelo` con el `.exe` publicado: OK, 1,37 s por fragmento.
+- La tarea quedó registrada y corriendo. El ingestor en vigilancia usa 170 MB mientras no tiene nada que indexar (el
+  modelo se carga recién cuando hace falta y después queda en memoria, unos 1,5 GB).
+- No se probó un reinicio real de la PC: la tarea se inició a mano con la misma acción que usa al iniciar sesión.
+
+**Prueba de punta a punta del disparo (CU-07 y CU-08).** Sin tocar la carpeta `Proyecto UCSE`, se simuló en la
+copia local de la base (MariaDB de `C:\AcademIA`) que un investigador sube un informe final: se agregó una actividad
+FINALIZACION al proyecto 85 que apunta a un PDF del sitio que ninguna actividad usaba.
+
+| Momento | Qué pasó |
+|---|---|
+| 17:58:52 | Se agrega la actividad en MySQL |
+| 17:59:22 | La vigilancia la detecta como **nueva** (siguiente ciclo) |
+| 18:00:03 | **Indexada**: 18 fragmentos, 16 páginas, en 41 s. Ya aparece en las búsquedas, con enlace al PDF |
+| 18:00:45 (aprox.) | Se borra la actividad en MySQL |
+| 18:02:03 | La vigilancia la da de **baja** y borra sus fragmentos y su copia |
+
+Desde que se carga el informe hasta que es consultable pasaron unos 70 segundos. La actividad de prueba se borró, así
+que el índice quedó igual que antes (73 informes).
+
+Durante la búsqueda de un archivo para la prueba apareció otro dato: varios PDF de la carpeta que ninguna actividad
+usa son copias idénticas de informes ya indexados. Si alguien los vuelve a cargar, el ingestor los marca como
+`duplicado` y no los indexa dos veces.
+
+### Para la PC de la demo
+
+- **Copiar el repositorio con la carpeta `Proyecto UCSE`** (no está en git): de ahí salen la copia de la base y los PDF.
+- **Con el sitio PHP publicado** (WampServer): ver [Prueba con el sitio PHP de UCSE](#prueba-con-el-sitio-php-de-ucse-wampserver).
+- **Para ahorrar las 2 horas de carga inicial**, copiar `C:\AcademIA\datos\embeddings\cache-bge-m3.bin` de esta PC y
+  pasarlo con `-CacheEmbeddings`.
+- Para producción (fuera del alcance de la demo), las bases conviene instalarlas como servicios de Windows, con
+  permisos de administrador: `pg_ctl register` y `mariadbd --install`.
+
+### Prueba con el sitio PHP de UCSE (WampServer)
+
+Sirve para probar el circuito real: un administrador carga un informe final en el sitio y AcademIA lo indexa solo. La
+carpeta `Proyecto UCSE` no se modifica: el sitio se **copia** a la carpeta de WampServer.
+
+**Antes de empezar:**
+- WampServer instala Apache y MySQL como servicios y necesita los redistribuibles de Visual C++: hacen falta
+  **permisos de administrador** para esa parte.
+- Usar **WampServer 2.5** (PHP 5.5, MySQL 5.6), que está en `_ instalacion WampServer`. La 3.3 no sirve: el panel
+  de administración usa `mysql_connect`, que no existe desde PHP 7.
+- WampServer usa el puerto 3306, el mismo que la MariaDB de AcademIA. Por eso, en esta prueba el ingestor lee el
+  MySQL de Wamp y la MariaDB propia no se usa.
+
+**Pasos:**
+
+1. **Liberar el puerto 3306:** `powershell -ExecutionPolicy Bypass -File C:\AcademIA\scripts\detener-academia.ps1`.
+2. **Instalar Wamp:** los redistribuibles de `_ instalacion WampServer\all_vc_redist_x86_x64` y después
+   `wampserver2.5-apache-2.4.9-mysql-5.6.17-php5.5.12-64b-USO.exe`. El ícono de Wamp tiene que quedar en verde.
+3. **Copiar el sitio:** la carpeta `_ sistema completo\investigacion` a `C:\wamp\www\investigacion`.
+4. **Cargar la base:** en `http://localhost/phpmyadmin`, crear la base `investiga` e importar
+   `_ base de datos\investiga_20261130.sql` (0,3 MB). Después, en la pestaña SQL, crear el usuario de solo lectura
+   del ingestor:
+   ```sql
+   CREATE USER 'academia_lectura'@'localhost' IDENTIFIED BY 'una-clave';
+   GRANT SELECT ON investiga.* TO 'academia_lectura'@'localhost';
+   ```
+5. **Comprobar el sitio:** `http://localhost/investigacion/index.php` y el ingreso de administración
+   `http://localhost/investigacion/admin/ingreso.php`, con un usuario de la tabla `usuarios`.
+6. **Reinstalar AcademIA apuntando al sitio:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 `
+     -RaizSitio C:\wamp\www\investigacion `
+     -MySqlDelSitio "Server=localhost;Port=3306;Database=investiga;User ID=academia_lectura;Password=una-clave"
+   ```
+   El índice ya cargado se conserva: son los mismos informes y los mismos `id_act`, así que la primera corrida da
+   73 "sin cambios" y no reindexa. Los enlaces quedan como `http://localhost/investigacion/pdf/...#page=N`.
+7. **CU-07, cargar un informe final:** en la administración, entrar a un proyecto sin informe, ir a
+   *Seguimientos*, agregar una actividad **FINALIZACION** y subirle un PDF. En unos 2 minutos:
+   - `C:\AcademIA\ingestor\reporte-ingesta.bat` lo muestra como indexado, y `C:\AcademIA\datos\reportes\ultima-corrida.md`
+     tiene el detalle;
+   - `C:\AcademIA\ingestor\consultar-indice.bat "tema del informe"` lo encuentra, y el enlace abre el PDF del sitio
+     en la página citada;
+   - la ficha del proyecto pasa a decir "Finalizado, con informe final".
+8. **CU-08, reemplazar o retirar:** subir otro PDF a la misma actividad (se reindexa como *modificado*) o borrar la
+   actividad (se da de *baja* y sus fragmentos salen del índice).
+
+**Qué valida esta prueba que la anterior no:** que el ingestor lea bien MySQL 5.6 (la versión del sitio; hasta ahora
+se probó con MariaDB 11.4), que tome el PDF justo después de que el sitio lo sube (espera a que el archivo esté
+estable 10 s), y que los enlaces abran en el visor del sitio.
+
+**Para volver a la instalación anterior:** detener los servicios de Wamp (o desinstalarlo) y ejecutar
+`instalar-demo.ps1 -EnlacesALosArchivos`.
+
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
@@ -659,5 +791,7 @@ de bases de datos, antes que el esperado.
 - [x] Paso 6: registro de corridas, logs y reporte final.
 - [x] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso.
 - [ ] Sumar al piloto consultas reales de los investigadores (las actuales las escribí a partir de los títulos).
-- [ ] Paso 8: instalación en la PC de la demo (bases como servicio, ingestor programado o en vigilancia).
+- [x] Paso 8: instalación en la PC de la demo (instalador, tarea programada, vigilancia).
+- [ ] Probar la instalación en la PC definitiva de la demo y un reinicio real.
+- [ ] Prueba con el sitio PHP de UCSE en WampServer (carga real de un informe final desde la administración).
 - [ ] Decidir si `Context/` (documentos de contexto) se versiona en el repo.

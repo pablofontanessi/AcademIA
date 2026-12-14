@@ -1,0 +1,177 @@
+<#
+.SYNOPSIS
+  Instala AcademIA (Fase 1) en la PC de la demo, sin permisos de administrador.
+
+.DESCRIPTION
+  1. Bases: PostgreSQL 16 + pgvector y MariaDB con la copia de la base del sitio (instalar-entorno-dev.ps1).
+  2. Modelo BGE-M3 verificado con su hash (descargar-modelo.ps1).
+  3. Ingestor publicado "self-contained" en <Raiz>\ingestor: no hace falta instalar .NET en la PC.
+  4. Scripts de arranque y parada en <Raiz>\scripts y configuracion en variables de entorno del usuario.
+  5. Esquema del indice en PostgreSQL (--migrar) y verificacion del modelo (--verificar-modelo).
+  6. Tarea programada "AcademIA" (al iniciar sesion, sin ventana): inicia las bases y deja el ingestor en modo
+     vigilancia. La primera vez hace la carga inicial de los informes finales.
+  Se puede ejecutar varias veces (por ejemplo, para actualizar el ingestor): lo ya hecho se saltea o se reemplaza.
+
+  Requisitos: Windows 10/11, PowerShell 5.1, conexion a internet la primera vez, y el .NET 10 SDK para publicar el
+  ingestor (o -Publicacion con una carpeta ya publicada en otra PC). La carpeta "Proyecto UCSE" tiene que estar en
+  el repositorio: de ahi salen la copia de la base y, por defecto, los PDF del sitio. No se modifica.
+
+.PARAMETER RaizSitio
+  Carpeta "investigacion" del sitio PHP (la que contiene pdf\). Por defecto, la de "Proyecto UCSE" del repositorio.
+.PARAMETER UrlBaseSitio
+  URL con la que se abre el sitio, para los enlaces a los PDF. Por defecto http://localhost/investigacion.
+.PARAMETER EnlacesALosArchivos
+  Si el sitio PHP no esta publicado en la PC, los enlaces abren el PDF directo desde la carpeta (file:///...#page=N).
+.PARAMETER MySqlDelSitio
+  Cadena de conexion al MySQL del sitio (usuario de solo lectura). Si se indica, el ingestor lee esa base y la
+  MariaDB propia no se inicia (por ejemplo, cuando WampServer ya usa el puerto 3306).
+.PARAMETER Publicacion
+  Carpeta con el ingestor ya publicado (dotnet publish ... --self-contained), para PCs sin el SDK de .NET.
+.PARAMETER CacheEmbeddings
+  Archivo cache-bge-m3.bin de otra PC con el mismo indice: evita recalcular los vectores y la carga inicial pasa de
+  unas 2 horas a unos minutos.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos -CacheEmbeddings D:\cache-bge-m3.bin
+#>
+param(
+    [string]$Raiz = 'C:\AcademIA',
+    [string]$RaizSitio,
+    [string]$UrlBaseSitio = 'http://localhost/investigacion',
+    [switch]$EnlacesALosArchivos,
+    [string]$MySqlDelSitio,
+    [string]$Publicacion,
+    [string]$CacheEmbeddings,
+    [switch]$SinTarea,
+    [switch]$SinVerificar
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Write-Paso($texto) { Write-Host "`n==> $texto" -ForegroundColor Cyan }
+function Invoke-Ingestor([string[]]$argumentos, [string]$descripcion) {
+    & $exe @argumentos
+    if ($LASTEXITCODE -ne 0) { throw "$descripcion fallo (codigo $LASTEXITCODE). Ver $Raiz\datos\logs." }
+}
+
+$repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$entornoDev = Join-Path $repo 'herramientas\entorno-dev'
+if (-not $RaizSitio) {
+    $RaizSitio = Join-Path $repo 'Proyecto UCSE\sistema_completo_2026\SISTEMA INVESTIGACION\_ sistema completo\investigacion'
+}
+if (-not (Test-Path (Join-Path $RaizSitio 'pdf'))) { throw "No se encontro la carpeta pdf del sitio en: $RaizSitio" }
+$RaizSitio = (Resolve-Path $RaizSitio).Path
+if ($EnlacesALosArchivos) { $UrlBaseSitio = ([Uri]$RaizSitio).AbsoluteUri.TrimEnd('/') }
+
+$carpetaIngestor = Join-Path $Raiz 'ingestor'
+$carpetaScripts = Join-Path $Raiz 'scripts'
+$carpetaModelo = Join-Path $Raiz 'modelos\bge-m3'
+$exe = Join-Path $carpetaIngestor 'Academia.Ingestor.exe'
+
+# ---------------------------------------------------------------------------------------------
+Write-Paso 'Bases de datos (PostgreSQL + pgvector y, si no se usa el MySQL del sitio, MariaDB)'
+# Con el MySQL del sitio no se instala la MariaDB propia: usarian el mismo puerto (3306).
+& (Join-Path $entornoDev 'instalar-entorno-dev.ps1') -Raiz $Raiz -SinMariaDb:([bool]$MySqlDelSitio)
+
+Write-Paso 'Modelo BGE-M3'
+& (Join-Path $entornoDev 'descargar-modelo.ps1') -Carpeta $carpetaModelo
+
+# ---------------------------------------------------------------------------------------------
+Write-Paso "Ingestor en $carpetaIngestor"
+$detener = Join-Path $carpetaScripts 'detener-academia.ps1'
+if (Test-Path $detener) { & $detener -Raiz $Raiz -DejarBases }   # para poder reemplazar los archivos
+
+if ($Publicacion) {
+    if (-not (Test-Path (Join-Path $Publicacion 'Academia.Ingestor.exe'))) { throw "No esta Academia.Ingestor.exe en $Publicacion" }
+    $origen = (Resolve-Path $Publicacion).Path
+} else {
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+        throw 'Falta el SDK de .NET 10 para publicar el ingestor. Instalarlo o usar -Publicacion con una carpeta ya publicada.'
+    }
+    $origen = Join-Path $Raiz 'descargas\publicacion'
+    if (Test-Path $origen) { Remove-Item -Recurse -Force $origen }
+    & dotnet publish (Join-Path $repo 'src\Academia.Ingestor') -c Release -r win-x64 --self-contained -o $origen -nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish fallo (codigo $LASTEXITCODE)." }
+}
+if (Test-Path $carpetaIngestor) { Remove-Item -Recurse -Force $carpetaIngestor }
+Copy-Item -Recurse $origen $carpetaIngestor
+Write-Host "Ingestor publicado ($([int]((Get-ChildItem $carpetaIngestor -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB)."
+
+New-Item -ItemType Directory -Force $carpetaScripts | Out-Null
+foreach ($s in (Join-Path $entornoDev 'iniciar-bases.ps1'), (Join-Path $entornoDev 'detener-bases.ps1'),
+               (Join-Path $PSScriptRoot 'iniciar-academia.ps1'), (Join-Path $PSScriptRoot 'detener-academia.ps1'),
+               (Join-Path $PSScriptRoot 'desinstalar-demo.ps1')) {
+    Copy-Item $s $carpetaScripts -Force
+}
+
+# ---------------------------------------------------------------------------------------------
+Write-Paso 'Configuracion'
+$variables = [ordered]@{
+    'Ingesta__RaizSitio'     = $RaizSitio
+    'Busqueda__UrlBaseSitio' = $UrlBaseSitio
+    'Modelo__Carpeta'        = $carpetaModelo
+}
+if ($MySqlDelSitio) { $variables['ConnectionStrings__Investigaciones'] = $MySqlDelSitio }
+foreach ($v in $variables.GetEnumerator()) {
+    [Environment]::SetEnvironmentVariable($v.Key, $v.Value, 'User')
+    Set-Item -Path "Env:\$($v.Key)" -Value $v.Value
+    Write-Host "  $($v.Key) = $(if ($v.Key -like 'ConnectionStrings*') { '(oculta)' } else { $v.Value })"
+}
+foreach ($n in 'ConnectionStrings__Indice', 'ConnectionStrings__Investigaciones', 'Ingesta__CarpetaDatos') {
+    Set-Item -Path "Env:\$n" -Value ([Environment]::GetEnvironmentVariable($n, 'User'))
+}
+[ordered]@{
+    Instalado      = (Get-Date).ToString('s')
+    IniciarMariaDb = -not $MySqlDelSitio
+    RaizSitio      = $RaizSitio
+    UrlBaseSitio   = $UrlBaseSitio
+} | ConvertTo-Json | Set-Content -Path (Join-Path $Raiz 'academia-demo.json') -Encoding UTF8
+
+if ($CacheEmbeddings) {
+    $destino = Join-Path $Raiz 'datos\embeddings\cache-bge-m3.bin'
+    New-Item -ItemType Directory -Force (Split-Path $destino) | Out-Null
+    if (-not (Test-Path $destino) -or (Get-Item $CacheEmbeddings).Length -gt (Get-Item $destino).Length) {
+        Copy-Item $CacheEmbeddings $destino -Force
+        Write-Host "Cache de vectores copiado ($([int]((Get-Item $destino).Length / 1MB)) MB)."
+    }
+}
+
+# ---------------------------------------------------------------------------------------------
+Write-Paso 'Esquema del indice en PostgreSQL'
+Invoke-Ingestor @('--migrar') 'La migracion'
+
+if (-not $SinVerificar) {
+    Write-Paso 'Verificacion del modelo'
+    Invoke-Ingestor @('--verificar-modelo') 'La verificacion del modelo'
+}
+
+# ---------------------------------------------------------------------------------------------
+if (-not $SinTarea) {
+    Write-Paso 'Tarea programada "AcademIA" (al iniciar sesion)'
+    $usuario = "$env:USERDOMAIN\$env:USERNAME"
+    $accion = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$carpetaScripts\iniciar-academia.ps1`" -Raiz `"$Raiz`""
+    $disparador = New-ScheduledTaskTrigger -AtLogOn -User $usuario
+    # Sin limite de tiempo (el ingestor queda en vigilancia) y tambien con la notebook a bateria.
+    $opciones = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
+    $principal = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskPath '\AcademIA\' -TaskName 'AcademIA' -Action $accion -Trigger $disparador `
+        -Settings $opciones -Principal $principal -Description 'AcademIA: bases e ingestor en modo vigilancia' -Force | Out-Null
+    Start-ScheduledTask -TaskPath '\AcademIA\' -TaskName 'AcademIA'
+    Write-Host 'Tarea registrada e iniciada. Desde ahora arranca sola al iniciar sesion.'
+}
+
+Write-Host "`nListo." -ForegroundColor Green
+Write-Host "  Estado del indice:   $carpetaIngestor\reporte-ingesta.bat"
+Write-Host "  Consultar:           $carpetaIngestor\consultar-indice.bat `"existe alguna investigacion sobre ...`""
+Write-Host "  Detener todo:        powershell -ExecutionPolicy Bypass -File $carpetaScripts\detener-academia.ps1"
+Write-Host "  Desinstalar:         powershell -ExecutionPolicy Bypass -File $carpetaScripts\desinstalar-demo.ps1 [-BorrarTodo]"
+Write-Host "  Registro del arranque: $Raiz\logs\academia-inicio.log   Logs del ingestor: $Raiz\datos\logs"
+if (-not $SinTarea) {
+    Write-Host "`nSi el indice esta vacio, la tarea hace ahora la carga inicial (unas 2 horas sin -CacheEmbeddings)."
+    Write-Host 'Se puede seguir el avance con reporte-ingesta.bat o en el log del ingestor.'
+}
