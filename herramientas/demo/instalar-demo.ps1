@@ -5,11 +5,12 @@
 .DESCRIPTION
   1. Bases: PostgreSQL 16 + pgvector y MariaDB con la copia de la base del sitio (instalar-entorno-dev.ps1).
   2. Modelo BGE-M3 verificado con su hash (descargar-modelo.ps1).
-  3. Ingestor publicado "self-contained" en <Raiz>\ingestor: no hace falta instalar .NET en la PC.
+  3. Ingestor y API de busqueda publicados "self-contained" en <Raiz>\ingestor y <Raiz>\api: no hace falta instalar
+     .NET en la PC.
   4. Scripts de arranque y parada en <Raiz>\scripts y configuracion en variables de entorno del usuario.
   5. Esquema del indice en PostgreSQL (--migrar) y verificacion del modelo (--verificar-modelo).
-  6. Tarea programada "AcademIA" (al iniciar sesion, sin ventana): inicia las bases y deja el ingestor en modo
-     vigilancia. La primera vez hace la carga inicial de los informes finales.
+  6. Tarea programada "AcademIA" (al iniciar sesion, sin ventana): inicia las bases, la API (http://localhost:5080)
+     y deja el ingestor en modo vigilancia. La primera vez hace la carga inicial de los informes finales.
   Se puede ejecutar varias veces (por ejemplo, para actualizar el ingestor): lo ya hecho se saltea o se reemplaza.
 
   Requisitos: Windows 10/11, PowerShell 5.1, conexion a internet la primera vez, y el .NET 10 SDK para publicar el
@@ -26,7 +27,8 @@
   Cadena de conexion al MySQL del sitio (usuario de solo lectura). Si se indica, el ingestor lee esa base y la
   MariaDB propia no se inicia (por ejemplo, cuando WampServer ya usa el puerto 3306).
 .PARAMETER Publicacion
-  Carpeta con el ingestor ya publicado (dotnet publish ... --self-contained), para PCs sin el SDK de .NET.
+  Carpeta con lo ya publicado en otra PC, para PCs sin el SDK de .NET: subcarpetas ingestor\ y api\
+  (dotnet publish src\Academia.Ingestor y src\Academia.Api -c Release -r win-x64 --self-contained).
 .PARAMETER CacheEmbeddings
   Archivo cache-bge-m3.bin de otra PC con el mismo indice: evita recalcular los vectores y la carga inicial pasa de
   unas 2 horas a unos minutos.
@@ -67,6 +69,7 @@ $RaizSitio = (Resolve-Path $RaizSitio).Path
 if ($EnlacesALosArchivos) { $UrlBaseSitio = ([Uri]$RaizSitio).AbsoluteUri.TrimEnd('/') }
 
 $carpetaIngestor = Join-Path $Raiz 'ingestor'
+$carpetaApi = Join-Path $Raiz 'api'
 $carpetaScripts = Join-Path $Raiz 'scripts'
 $carpetaModelo = Join-Path $Raiz 'modelos\bge-m3'
 $exe = Join-Path $carpetaIngestor 'Academia.Ingestor.exe'
@@ -80,25 +83,28 @@ Write-Paso 'Modelo BGE-M3'
 & (Join-Path $entornoDev 'descargar-modelo.ps1') -Carpeta $carpetaModelo
 
 # ---------------------------------------------------------------------------------------------
-Write-Paso "Ingestor en $carpetaIngestor"
+Write-Paso "Ingestor y API en $carpetaIngestor y $carpetaApi"
 $detener = Join-Path $carpetaScripts 'detener-academia.ps1'
 if (Test-Path $detener) { & $detener -Raiz $Raiz -DejarBases }   # para poder reemplazar los archivos
 
-if ($Publicacion) {
-    if (-not (Test-Path (Join-Path $Publicacion 'Academia.Ingestor.exe'))) { throw "No esta Academia.Ingestor.exe en $Publicacion" }
-    $origen = (Resolve-Path $Publicacion).Path
-} else {
-    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-        throw 'Falta el SDK de .NET 10 para publicar el ingestor. Instalarlo o usar -Publicacion con una carpeta ya publicada.'
+foreach ($p in @(@{ Proyecto = 'Academia.Ingestor'; Destino = $carpetaIngestor; Sub = 'ingestor' },
+                 @{ Proyecto = 'Academia.Api'; Destino = $carpetaApi; Sub = 'api' })) {
+    if ($Publicacion) {
+        $origen = Join-Path $Publicacion $p.Sub
+        if (-not (Test-Path (Join-Path $origen "$($p.Proyecto).exe"))) { throw "No esta $($p.Proyecto).exe en $origen" }
+    } else {
+        if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+            throw 'Falta el SDK de .NET 10 para publicar. Instalarlo o usar -Publicacion con una carpeta ya publicada.'
+        }
+        $origen = Join-Path $Raiz "descargas\publicacion\$($p.Sub)"
+        if (Test-Path $origen) { Remove-Item -Recurse -Force $origen }
+        & dotnet publish (Join-Path $repo "src\$($p.Proyecto)") -c Release -r win-x64 --self-contained -o $origen -nologo -v q
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish de $($p.Proyecto) fallo (codigo $LASTEXITCODE)." }
     }
-    $origen = Join-Path $Raiz 'descargas\publicacion'
-    if (Test-Path $origen) { Remove-Item -Recurse -Force $origen }
-    & dotnet publish (Join-Path $repo 'src\Academia.Ingestor') -c Release -r win-x64 --self-contained -o $origen -nologo -v q
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish fallo (codigo $LASTEXITCODE)." }
+    if (Test-Path $p.Destino) { Remove-Item -Recurse -Force $p.Destino }
+    Copy-Item -Recurse $origen $p.Destino
+    Write-Host "$($p.Proyecto) publicado ($([int]((Get-ChildItem $p.Destino -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB)."
 }
-if (Test-Path $carpetaIngestor) { Remove-Item -Recurse -Force $carpetaIngestor }
-Copy-Item -Recurse $origen $carpetaIngestor
-Write-Host "Ingestor publicado ($([int]((Get-ChildItem $carpetaIngestor -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB)."
 
 New-Item -ItemType Directory -Force $carpetaScripts | Out-Null
 foreach ($s in (Join-Path $entornoDev 'iniciar-bases.ps1'), (Join-Path $entornoDev 'detener-bases.ps1'),
@@ -166,11 +172,12 @@ if (-not $SinTarea) {
 }
 
 Write-Host "`nListo." -ForegroundColor Green
+Write-Host "  API de busqueda:     http://localhost:5080/api/estado   (descripcion: /openapi/v1.json)"
 Write-Host "  Estado del indice:   $carpetaIngestor\reporte-ingesta.bat"
 Write-Host "  Consultar:           $carpetaIngestor\consultar-indice.bat `"existe alguna investigacion sobre ...`""
 Write-Host "  Detener todo:        powershell -ExecutionPolicy Bypass -File $carpetaScripts\detener-academia.ps1"
 Write-Host "  Desinstalar:         powershell -ExecutionPolicy Bypass -File $carpetaScripts\desinstalar-demo.ps1 [-BorrarTodo]"
-Write-Host "  Registro del arranque: $Raiz\logs\academia-inicio.log   Logs del ingestor: $Raiz\datos\logs"
+Write-Host "  Registro del arranque: $Raiz\logs\academia-inicio.log   Logs del ingestor y la API: $Raiz\datos\logs"
 if (-not $SinTarea) {
     Write-Host "`nSi el indice esta vacio, la tarea hace ahora la carga inicial (unas 2 horas sin -CacheEmbeddings)."
     Write-Host 'Se puede seguir el avance con reporte-ingesta.bat o en el log del ingestor.'

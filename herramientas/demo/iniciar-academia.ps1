@@ -3,7 +3,9 @@
   Arranque de AcademIA en la PC de la demo. Lo ejecuta la tarea programada "AcademIA" al iniciar sesion
   (instalar-demo.ps1), sin ventana:
     1. Inicia PostgreSQL y, si corresponde, MariaDB (iniciar-bases.ps1).
-    2. Deja el ingestor en modo vigilancia: cada 2 minutos consulta el sistema de investigaciones e indexa los
+    2. Inicia la API de busqueda (Fase 2) en http://localhost:5080, sin ventana, si no esta corriendo. Tambien se
+       revisa cada vez que se reinicia el ingestor.
+    3. Deja el ingestor en modo vigilancia: cada 2 minutos consulta el sistema de investigaciones e indexa los
        informes finales nuevos. Si el ingestor se cae, lo vuelve a iniciar.
   Registro en <Raiz>\logs\academia-inicio.log.
 #>
@@ -19,6 +21,15 @@ function Write-Registro([string]$texto) {
 
 $config = Get-Content (Join-Path $Raiz 'academia-demo.json') -Raw | ConvertFrom-Json
 $exe = Join-Path $Raiz 'ingestor\Academia.Ingestor.exe'
+$api = Join-Path $Raiz 'api\Academia.Api.exe'
+
+# La API corre aparte: la inicia esta tarea y no frena si falla (el ingestor sigue funcionando sin ella).
+function Start-Api {
+    if (-not (Test-Path $api)) { return }
+    if (Get-Process -Name 'Academia.Api' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $api }) { return }
+    Start-Process -FilePath $api -WorkingDirectory (Split-Path $api) -WindowStyle Hidden
+    Write-Registro 'API de busqueda iniciada (http://localhost:5080).'
+}
 
 if (Get-Process -Name 'Academia.Ingestor' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
     Write-Registro 'El ingestor ya esta corriendo; no se inicia otro.'
@@ -40,8 +51,11 @@ for ($intento = 1; $intento -le 5; $intento++) {
     }
 }
 
+Start-Api
+
 # El ingestor en vigilancia no termina solo. Si se cae (o falla la configuracion), se reintenta cada 5 minutos.
 while ($true) {
+    Start-Api
     Write-Registro 'Iniciando el ingestor en modo vigilancia.'
     & $exe --vigilar *> $null
     $codigo = $LASTEXITCODE

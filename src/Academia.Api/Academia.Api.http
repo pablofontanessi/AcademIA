@@ -1,0 +1,38 @@
+# Pedidos de ejemplo para la API de AcademIA (Fase 2).
+# En VS Code se ejecutan con la extension "REST Client"; en Visual Studio, con el boton "Send request".
+# Si se configura Api:Clave, agregar el encabezado:  X-Api-Key: <clave>
+
+@api = http://localhost:5080/api
+
+### Estado de la API, del modelo y del indice (no pide clave)
+GET {{api}}/estado
+
+### CU-01: busqueda por consulta libre
+GET {{api}}/buscar?q=existe alguna investigacion sobre turismo rural&max=5
+
+### CU-02: con filtros (los valores posibles salen de /filtros)
+GET {{api}}/buscar?q=violencia en adolescentes&carrera=psicologia&anioDesde=2015&soloConInforme=true
+
+### CU-03: pregunta sobre un tema
+GET {{api}}/buscar?q=que vulnerabilidades tienen los sistemas operativos windows
+
+### Sin respuesta en el repositorio: sinEvidencia = true
+GET {{api}}/buscar?q=receta de alfajores de dulce de leche
+
+### Valores disponibles para filtrar
+GET {{api}}/filtros
+
+### CU-04 / CU-06: ficha del proyecto con sus informes y secciones
+GET {{api}}/proyectos/112
+
+### CU-05: proyectos relacionados
+GET {{api}}/proyectos/112/relacionados?max=3
+
+### Ventana ampliada: un fragmento con sus paginas completas (chunkId sale de /buscar)
+GET {{api}}/fragmentos/3157/contexto?paginasAlrededor=1
+
+### Paginas de un informe (documentoId sale de /buscar o de /proyectos/{id}); hasta 30 por pedido
+# GET {{api}}/informes/<documentoId>/paginas?desde=1&hasta=10
+
+### Descripcion OpenAPI de la API
+GET http://localhost:5080/openapi/v1.json

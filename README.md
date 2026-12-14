@@ -4,8 +4,9 @@ Módulo RAG del *Ecosistema Inteligente UCSE DAR*: permite preguntar en lenguaje
 investigaciones del área (por ejemplo, "¿existe alguna investigación sobre X?") y responder con el
 proyecto, un fragmento y el enlace al PDF en la página exacta.
 
-Este repositorio contiene la **Fase 1: ingesta y pre-indexación**. El sitio PHP existente
-(`Proyecto UCSE/`) es solo de referencia y **no se modifica**.
+Este repositorio contiene la **Fase 1: ingesta y pre-indexación** y la **Fase 2: API de búsqueda**
+(ver [Fase 2](#fase-2-api-de-búsqueda)). El sitio PHP existente (`Proyecto UCSE/`) es solo de referencia y
+**no se modifica**.
 
 ## Cómo encaja con el sistema de investigaciones
 
@@ -101,6 +102,7 @@ src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia
 src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL;
                              Busqueda/ con la búsqueda híbrida y el piloto del Paso 7
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
+src/Academia.Api             Fase 2: API de búsqueda (ASP.NET Core), solo lectura sobre el índice
 tests/Academia.Tests         Pruebas (xUnit)
 db/esquema-inicial.sql       Script SQL idempotente generado desde las migraciones
 herramientas/entorno-dev     Instalación portable de las bases y descarga del modelo
@@ -663,13 +665,15 @@ powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -En
 
 1. **Bases:** PostgreSQL 16 + pgvector y MariaDB con la copia de la base del sitio (`instalar-entorno-dev.ps1`).
 2. **Modelo:** BGE-M3 verificado con su hash (`descargar-modelo.ps1`).
-3. **Ingestor:** lo publica *self-contained* en `C:\AcademIA\ingestor` (135 MB, no hace falta instalar .NET). Junto
+3. **Ingestor y API:** los publica *self-contained* en `C:\AcademIA\ingestor` (135 MB) y `C:\AcademIA\api`
+   (162 MB, Fase 2); no hace falta instalar .NET. Junto
    al `.exe` quedan `ejecutar-ingesta.bat`, `vigilar-ingesta.bat`, `reporte-ingesta.bat`, `consultar-indice.bat`
    y las consultas del piloto.
 4. **Configuración:** en variables de entorno del usuario (las contraseñas nunca van al `appsettings.json`).
 5. **Esquema y verificación:** `--migrar` y `--verificar-modelo`.
 6. **Tarea programada `\AcademIA\AcademIA`:** se ejecuta al iniciar sesión, sin ventana. Corre
-   `C:\AcademIA\scripts\iniciar-academia.ps1`, que inicia las bases (con reintentos) y deja el ingestor en modo
+   `C:\AcademIA\scripts\iniciar-academia.ps1`, que inicia las bases (con reintentos), la API de búsqueda en
+   `http://localhost:5080` y deja el ingestor en modo
    vigilancia. Si el ingestor se cae, lo vuelve a iniciar a los 5 minutos. No tiene límite de tiempo y sigue con la
    notebook a batería. Si el índice está vacío, la primera vuelta hace la carga inicial.
 
@@ -781,6 +785,111 @@ estable 10 s), y que los enlaces abran en el visor del sitio.
 **Para volver a la instalación anterior:** detener los servicios de Wamp (o desinstalarlo) y ejecutar
 `instalar-demo.ps1 -EnlacesALosArchivos`.
 
+## Fase 2: API de búsqueda
+
+Código en `src/Academia.Api`. Es un servicio web local (ASP.NET Core, solo lectura) sobre el índice de PostgreSQL.
+Lo va a usar el chat de la Fase 3 y, más adelante, el sitio PHP. **No toca el sitio ni su base MySQL**: solo lee el
+índice.
+
+```bat
+REM En desarrollo (toma las variables de entorno del usuario, como el ingestor)
+dotnet run --project src\Academia.Api
+REM En la PC de la demo la inicia la tarea "AcademIA": http://localhost:5080/api/estado
+```
+
+Pedidos de ejemplo en `src/Academia.Api/Academia.Api.http`. La descripción OpenAPI está en `/openapi/v1.json`.
+
+### Endpoints
+
+| Método y ruta | Para qué | Casos de uso |
+|---|---|---|
+| `GET /api/estado` | Estado de la API, si el modelo está cargado y totales del índice. No pide clave | |
+| `GET /api/buscar?q=...` | Búsqueda híbrida. Filtros opcionales: `carrera`, `anioDesde`, `anioHasta`, `autor`, `tipo`, `soloConInforme`; `max` de 1 a 20 (5 por defecto) | CU-01, CU-02, CU-03 |
+| `GET /api/proyectos/{idInv}` | Ficha completa: metadatos, estado, informes finales con enlace y sus secciones con la página donde empiezan | CU-04, CU-06 |
+| `GET /api/proyectos/{idInv}/relacionados` | Proyectos parecidos (umbral 0,65) | CU-05 |
+| `GET /api/fragmentos/{chunkId}/contexto` | El fragmento con las páginas completas donde aparece. `paginasAlrededor` de 0 a 2 suma páginas antes y después | CU-03 (ventana ampliada para el chat) |
+| `GET /api/informes/{documentoId}/paginas?desde=&hasta=` | Texto de hasta 30 páginas de un informe | CU-04 (resumir) |
+| `GET /api/filtros` | Valores que existen para filtrar: carreras, tipos de proyecto y rango de años | CU-02 |
+
+Cada fragmento de `/buscar` trae su `chunkId` y su `documentoId`, para que el chat pida después el contexto o las
+páginas. Si ningún proyecto llega al umbral, la respuesta trae `sinEvidencia: true` y un `mensaje` para mostrar, y
+el chat no tiene que inventar una respuesta.
+
+Ejemplo (`GET /api/buscar?q=turismo rural&max=1`, recortado):
+
+```json
+{
+  "consulta": "turismo rural",
+  "sinEvidencia": false,
+  "mejorSimilitud": 0.66,
+  "milisegundos": 117,
+  "proyectos": [{
+    "idInv": 79,
+    "titulo": "QUE PRINCIPIOS VINCULABLES A LA NARRATIVA TRANSMEDIA ... TURISMO RURAL DEL DEPARTAMENTO CASTELLANOS ...",
+    "carreras": ["LIC. EN COMUNICACION SOCIAL"],
+    "anio": 2023,
+    "tieneInforme": true,
+    "similitud": 0.659,
+    "fragmentos": [{
+      "chunkId": 2272,
+      "documentoId": "01a261f6-bf50-7f19-8e51-b9fe3a8214b4",
+      "tipo": "fragmento",
+      "paginaInicio": 10,
+      "paginaFin": 11,
+      "texto": "A la hora de tomar el TR como eje de nuestra investigación, ...",
+      "enlace": "http://localhost/investigacion/pdf/investigacion_79_331.pdf#page=10"
+    }]
+  }]
+}
+```
+
+### Errores
+
+Todos los errores salen en formato *problem details* (RFC 9457), con mensajes en castellano y sin datos internos:
+
+| Código | Cuándo |
+|---|---|
+| 400 | Falta `q`, `max` fuera de rango, años al revés, más de 30 páginas |
+| 401 | Falta la clave o no es correcta (solo si se configuró `Api:Clave`) |
+| 404 | El proyecto, fragmento o informe no existe o no es consultable |
+| 503 | PostgreSQL no responde o faltan los archivos del modelo |
+
+### Configuración (`src/Academia.Api/appsettings.json`)
+
+| Clave | Descripción |
+|---|---|
+| `Urls` | Dónde escucha. Por defecto `http://localhost:5080`: **solo desde la misma PC** |
+| `ConnectionStrings:Indice` | PostgreSQL. Como en el ingestor, va en la variable de entorno `ConnectionStrings__Indice` |
+| `Api:Clave` | Si tiene valor, cada pedido (salvo `/api/estado`) tiene que traer el encabezado `X-Api-Key`. Vacía por defecto |
+| `Api:OrigenesPermitidos` | Orígenes que pueden llamar desde el navegador (CORS), por ejemplo `["http://localhost"]`. Vacío por defecto |
+| `Api:PrecargarModelo` | Carga el modelo al iniciar (unos 5 s) para que la primera consulta no tarde. Por defecto `true` |
+| `Busqueda:*`, `Modelo:*` | Los mismos que usa el ingestor (umbrales, URL del sitio, carpeta del modelo) |
+
+### Integración futura con el sitio PHP
+
+No está en el alcance actual, pero la API ya lo contempla. Hay dos formas:
+- **Desde el navegador:** el JavaScript de la página llama a la API. Hay que agregar el origen del sitio en
+  `Api:OrigenesPermitidos`.
+- **Desde PHP (recomendada):** un archivo PHP chico reenvía la consulta a `http://localhost:5080`. La API sigue
+  escuchando solo en la PC, y la clave (`Api:Clave`) queda en el servidor, no en el navegador.
+
+### Pruebas
+
+- **Automáticas** (`tests/Academia.Tests/ApiTests.cs`, 15): rutas, validaciones, 404, clave, 503 con la base caída,
+  formato JSON (camelCase, enums como texto) y descripción OpenAPI. Usan un buscador falso: no necesitan
+  PostgreSQL ni el modelo.
+- **Con el índice real:** todos los endpoints responden. La búsqueda tarda entre 120 y 400 ms. La API publicada la
+  inicia la tarea programada y usa unos 1,4 GB con el modelo cargado.
+
+### Limitaciones conocidas
+
+- **Consultas de una sola palabra:** "violencia" con filtros trae menos proyectos que una frase. El modelo tiene poco
+  significado para comparar y varios quedan bajo el umbral. El agente de la Fase 3 va a reformular la pregunta del
+  usuario en una frase completa antes de buscar.
+- **Memoria:** la API y el ingestor cargan cada uno su propio modelo. Con los dos indexando a la vez son unos 3 GB:
+  en una PC de 16 GB alcanza.
+- **Secciones:** el detalle de un proyecto lista hasta 80 por informe, con el mismo ruido de títulos del Paso 2.
+
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
@@ -794,4 +903,6 @@ estable 10 s), y que los enlaces abran en el visor del sitio.
 - [x] Paso 8: instalación en la PC de la demo (instalador, tarea programada, vigilancia).
 - [ ] Probar la instalación en la PC definitiva de la demo y un reinicio real.
 - [ ] Prueba con el sitio PHP de UCSE en WampServer (carga real de un informe final desde la administración).
+- [x] Fase 2: API de búsqueda (búsqueda, proyecto, relacionados, contexto, páginas, filtros), integrada a la instalación.
+- [ ] Fase 3: chat como agente sobre la API. Antes, decidir si el texto puede ir a un modelo en la nube o tiene que ser local.
 - [ ] Decidir si `Context/` (documentos de contexto) se versiona en el repo.

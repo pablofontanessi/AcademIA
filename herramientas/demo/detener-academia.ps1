@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Detiene AcademIA en la PC de la demo: la tarea programada, el ingestor y las bases.
+  Detiene AcademIA en la PC de la demo: la tarea programada, el ingestor, la API y las bases.
   Cortar el ingestor a mitad de una indexacion es seguro: cada documento se guarda en una transaccion y los
   vectores ya calculados quedan en el cache; la proxima corrida retoma donde quedo.
-  -DejarBases: detiene solo el ingestor.
+  -DejarBases: detiene solo el ingestor y la API.
 #>
 param([string]$Raiz = 'C:\AcademIA', [switch]$DejarBases)
 $ErrorActionPreference = 'Continue'
@@ -14,11 +14,13 @@ if ($tarea -and $tarea.State -eq 'Running') {
     Write-Host 'Tarea programada detenida.'
 }
 
-$exe = Join-Path $Raiz 'ingestor\Academia.Ingestor.exe'
-$procesos = Get-Process -Name 'Academia.Ingestor' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
-foreach ($p in $procesos) {
-    Stop-Process -Id $p.Id -Force
-    Write-Host "Ingestor detenido (proceso $($p.Id))."
+foreach ($programa in @(@{ Nombre = 'Academia.Ingestor'; Ruta = 'ingestor\Academia.Ingestor.exe'; Texto = 'Ingestor' },
+                        @{ Nombre = 'Academia.Api'; Ruta = 'api\Academia.Api.exe'; Texto = 'API' })) {
+    $ruta = Join-Path $Raiz $programa.Ruta
+    foreach ($p in Get-Process -Name $programa.Nombre -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $ruta }) {
+        Stop-Process -Id $p.Id -Force
+        Write-Host "$($programa.Texto) detenido (proceso $($p.Id))."
+    }
 }
 
 if (-not $DejarBases) {

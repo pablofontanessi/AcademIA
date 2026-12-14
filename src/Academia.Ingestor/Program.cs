@@ -80,13 +80,8 @@ builder.Services.AddScoped<IngestionRunner>();
 builder.Services.AddSingleton<IExtractorTexto, ExtractorPdfPig>();
 builder.Services.AddSingleton<RevisionExtraccion>();
 builder.Services.Configure<OpcionesFragmentacion>(builder.Configuration.GetSection(OpcionesFragmentacion.Seccion));
-builder.Services.Configure<OpcionesModelo>(builder.Configuration.GetSection(OpcionesModelo.Seccion));
-builder.Services.AddSingleton(sp =>
-    new ContadorTokensBgeM3(sp.GetRequiredService<IOptions<OpcionesModelo>>().Value.RutaTokenizador));
-builder.Services.AddSingleton<IContadorTokens>(sp => sp.GetRequiredService<ContadorTokensBgeM3>());
-builder.Services.AddSingleton(sp => new GeneradorEmbeddingsBgeM3(
-    sp.GetRequiredService<ContadorTokensBgeM3>(), sp.GetRequiredService<IOptions<OpcionesModelo>>().Value));
-builder.Services.AddSingleton<IGeneradorEmbeddings>(sp => sp.GetRequiredService<GeneradorEmbeddingsBgeM3>());
+// Tokenizador y modelo BGE-M3 (tambien como Func<T>, para cargarlos recien cuando hacen falta).
+builder.Services.AgregarModeloEmbeddings(builder.Configuration);
 builder.Services.AddSingleton<VerificacionModelo>();
 builder.Services.AddSingleton<PruebaBusqueda>();
 builder.Services.AddSingleton(sp => new Fragmentador(
@@ -94,15 +89,12 @@ builder.Services.AddSingleton(sp => new Fragmentador(
 builder.Services.AddSingleton<RevisionFragmentacion>();
 // Paso 5. El modelo, el tokenizador y el cache se piden recien cuando hacen falta (Func): una corrida sin novedades
 // no los carga, y si falta el modelo la sincronizacion del Paso 1 igual se hace.
-builder.Services.AddSingleton<Func<IContadorTokens>>(sp => () => sp.GetRequiredService<IContadorTokens>());
 builder.Services.AddSingleton<Func<Fragmentador>>(sp => () => sp.GetRequiredService<Fragmentador>());
-builder.Services.AddSingleton<Func<IGeneradorEmbeddings>>(sp => () => sp.GetRequiredService<IGeneradorEmbeddings>());
 builder.Services.AddSingleton<Func<CacheEmbeddings>>(sp => () => new CacheEmbeddings(
     sp.GetRequiredService<IOptions<OpcionesIngesta>>().Value.RutaCacheEmbeddings));
 builder.Services.AddScoped<IIndexador, Indexador>();
 // Paso 7: busqueda hibrida y piloto.
-builder.Services.Configure<OpcionesBusqueda>(builder.Configuration.GetSection(OpcionesBusqueda.Seccion));
-builder.Services.AddScoped<BuscadorHibrido>();
+builder.Services.AgregarBusqueda(builder.Configuration);
 builder.Services.AddScoped<PilotoIndice>();
 
 try

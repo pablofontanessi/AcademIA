@@ -44,6 +44,7 @@ public sealed record FiltrosBusqueda(
 {
     public static readonly FiltrosBusqueda Ninguno = new();
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool Vacios => Carrera is null && AnioDesde is null && AnioHasta is null && Autor is null && TipoProyecto is null && !SoloConInforme;
 }
 
@@ -68,8 +69,12 @@ public sealed record ProyectoEncontrado(
     float Similitud,
     IReadOnlyList<FragmentoEncontrado> Fragmentos);
 
+/// <param name="ChunkId">Para pedir su contexto (paginas completas) a la API.</param>
+/// <param name="DocumentoId">Informe del fragmento (null en las fichas), para pedir sus paginas.</param>
 /// <param name="Enlace">PDF del sitio en la pagina del fragmento (null en las fichas).</param>
 public sealed record FragmentoEncontrado(
+    long ChunkId,
+    Guid? DocumentoId,
     TipoChunk Tipo,
     string? Seccion,
     int? PaginaInicio,

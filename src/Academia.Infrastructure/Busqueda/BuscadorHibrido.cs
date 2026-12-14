@@ -25,6 +25,7 @@ namespace Academia.Infrastructure.Busqueda;
 /// Solo se consideran los documentos en estado indexado y los proyectos vigentes.
 /// </summary>
 public sealed partial class BuscadorHibrido(AcademiaDbContext db, Func<IGeneradorEmbeddings> generador, IOptions<OpcionesBusqueda> opciones)
+    : IBuscador
 {
     private readonly OpcionesBusqueda _op = opciones.Value;
 
@@ -65,7 +66,7 @@ public sealed partial class BuscadorHibrido(AcademiaDbContext db, Func<IGenerado
             SELECT c.chunk_id, c.tipo, c.id_inv, c.seccion, c.pagina_inicio, c.pagina_fin, c.texto,
                    1 - (c.embedding <=> q.e) AS similitud,
                    coalesce(1.0 / (@k + vec.rango), 0) + coalesce(1.0 / (@k + lex.rango), 0) AS puntaje,
-                   d.ruta_publica, d.ruta_pdf_sitio
+                   d.ruta_publica, d.ruta_pdf_sitio, c.documento_id
             FROM vec FULL JOIN lex USING (chunk_id)
             JOIN chunks c USING (chunk_id)
             LEFT JOIN documentos d ON d.documento_id = c.documento_id
@@ -92,7 +93,7 @@ public sealed partial class BuscadorHibrido(AcademiaDbContext db, Func<IGenerado
             SELECT c.chunk_id, c.tipo, c.id_inv, c.seccion, c.pagina_inicio, c.pagina_fin, c.texto,
                    1 - (c.embedding <=> q.e) AS similitud,
                    1 - (c.embedding <=> q.e) AS puntaje,
-                   d.ruta_publica, d.ruta_pdf_sitio
+                   d.ruta_publica, d.ruta_pdf_sitio, c.documento_id
             FROM chunks c
             CROSS JOIN q
             JOIN proyectos p ON p.id_inv = c.id_inv
@@ -103,13 +104,13 @@ public sealed partial class BuscadorHibrido(AcademiaDbContext db, Func<IGenerado
             """;
         var filas = await LeerAsync(sql, [new NpgsqlParameter("id", idInv), new NpgsqlParameter("candidatos", _op.Candidatos * 2)], ct);
         if (filas.Count == 0 && !await db.Chunks.AnyAsync(c => c.Tipo == TipoChunk.Ficha && c.IdInv == idInv, ct))
-            throw new ArgumentException($"El proyecto {idInv} no existe o no tiene ficha en el indice.", nameof(idInv));
+            throw new ProyectoNoEncontradoException(idInv);
         return await ArmarAsync(filas, maxProyectos, _op.UmbralRelacionados, cronometro, ct);
     }
 
     // ---------------------------------------------------------------- armado
 
-    private sealed record Fila(TipoChunk Tipo, int IdInv, string? Seccion, int? PaginaInicio, int? PaginaFin, string Texto,
+    private sealed record Fila(long ChunkId, Guid? DocumentoId, TipoChunk Tipo, int IdInv, string? Seccion, int? PaginaInicio, int? PaginaFin, string Texto,
         float Similitud, double Puntaje, string? RutaPdf);
 
     private async Task<ResultadoBusqueda> ArmarAsync(List<Fila> filas, int maxProyectos, float umbral, Stopwatch cronometro, CancellationToken ct)
@@ -128,7 +129,7 @@ public sealed partial class BuscadorHibrido(AcademiaDbContext db, Func<IGenerado
                 // Primero los fragmentos de informes (son los que se citan); la ficha, si no hay otros o si es lo mas relevante.
                 var fragmentos = g.OrderByDescending(f => f.Puntaje).ThenByDescending(f => f.Similitud)
                     .Take(_op.FragmentosPorProyecto)
-                    .Select(f => new FragmentoEncontrado(f.Tipo, f.Seccion, f.PaginaInicio, f.PaginaFin, f.Texto, f.Similitud,
+                    .Select(f => new FragmentoEncontrado(f.ChunkId, f.DocumentoId, f.Tipo, f.Seccion, f.PaginaInicio, f.PaginaFin, f.Texto, f.Similitud,
                         f.RutaPdf is null ? null : EnlacesPdf.Construir(_op.UrlBaseSitio, f.RutaPdf, f.PaginaInicio)))
                     .ToList();
                 return new ProyectoEncontrado(p.IdInv, p.Titulo, p.Carreras, p.Convocatoria ?? p.FechaInicio?.Year,
@@ -162,6 +163,8 @@ public sealed partial class BuscadorHibrido(AcademiaDbContext db, Func<IGenerado
             {
                 while (await r.ReadAsync(ct))
                     filas.Add(new Fila(
+                        r.GetInt64(0),
+                        Nulo<Guid?>(r, 11),
                         r.GetString(1) == "ficha" ? TipoChunk.Ficha : TipoChunk.Fragmento,
                         r.GetInt32(2),
                         Nulo<string>(r, 3),
