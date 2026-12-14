@@ -34,6 +34,34 @@ public interface IRepositorioIndice
     Task GuardarDocumentoAsync(Documento documento, bool borrarContenidoIndexado, CancellationToken ct);
 
     Task GuardarCorridaAsync(Corrida corrida, CancellationToken ct);
+
+    /// <summary>
+    /// Paso 5. En una sola transaccion: borra las paginas y chunks anteriores del documento, inserta los nuevos y
+    /// guarda el documento (ya en estado Indexado). Si algo falla no queda nada a medias.
+    /// </summary>
+    Task GuardarIndexacionAsync(Documento documento, IReadOnlyList<Pagina> paginas, IReadOnlyList<Chunk> chunks, CancellationToken ct);
+
+    /// <summary>Las fichas guardadas, sin el vector, para decidir cuales cambiaron.</summary>
+    Task<IReadOnlyList<FichaGuardada>> CargarFichasAsync(CancellationToken ct);
+
+    /// <summary>En una transaccion: reemplaza las fichas de los proyectos de <paramref name="fichas"/> y borra las de <paramref name="borrarIdInv"/>.</summary>
+    Task GuardarFichasAsync(IReadOnlyList<Chunk> fichas, IReadOnlyCollection<int> borrarIdInv, CancellationToken ct);
+}
+
+/// <summary>Ficha de proyecto tal como esta en el indice.</summary>
+public sealed record FichaGuardada(int IdInv, string Contexto, string Texto, bool TieneEmbedding);
+
+/// <summary>
+/// Paso 5: deja consultables los documentos pendientes (texto, fragmentos y vectores) y mantiene al dia las fichas
+/// de los proyectos. Corre al final de cada corrida, despues de la sincronizacion del Paso 1.
+/// </summary>
+public interface IIndexador
+{
+    /// <param name="documentos">Documentos del indice (los mismos que actualizo la sincronizacion).</param>
+    /// <param name="proyectos">Proyectos vigentes leidos de MySQL.</param>
+    /// <param name="reindexar">True para rehacer tambien los ya indexados y los errores de contenido (cambio de reglas o de modelo).</param>
+    Task IndexarAsync(Corrida corrida, IReadOnlyDictionary<int, Documento> documentos, IReadOnlyList<Proyecto> proyectos,
+        bool reindexar, CancellationToken ct);
 }
 
 /// <summary>Garantiza una sola corrida a la vez.</summary>

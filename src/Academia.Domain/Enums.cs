@@ -7,7 +7,10 @@ public enum EstadoDocumento
     Pendiente,
     /// <summary>Paginas y chunks con embeddings cargados. Es el unico estado consultable por el chat.</summary>
     Indexado,
-    /// <summary>Fallo en algun paso; ver <see cref="Documento.Motivo"/>. Se reintenta en la proxima corrida.</summary>
+    /// <summary>
+    /// Fallo en algun paso; ver <see cref="Documento.Motivo"/>. Se reintenta en la proxima corrida, salvo los errores
+    /// del contenido del PDF (<see cref="Documento.ErrorIndexacion"/>), que esperan a que el archivo cambie.
+    /// </summary>
     Error,
     /// <summary>Mismo contenido (hash) que otro documento; no se indexa dos veces.</summary>
     Duplicado,
@@ -28,7 +31,9 @@ public enum ResultadoArchivo
     EnUso,
     /// <summary>Extension no soportada en el piloto (.doc/.docx).</summary>
     Ignorado,
-    Error
+    Error,
+    /// <summary>Paginas, fragmentos y vectores guardados (Paso 5): el documento ya es consultable.</summary>
+    Indexado
 }
 
 public enum EstadoCorrida

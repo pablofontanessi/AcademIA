@@ -58,8 +58,10 @@ investigacion/pdf/*.pdf      --lectura-->       el SHA-256                     c
    - Archivo inexistente o ruta fuera del sitio → **error**, que queda registrado en `documentos.motivo`.
    - Archivo modificado hace menos de 10 s o abierto por otro proceso → **en uso**, se reintenta en la próxima corrida.
    - `.doc`/`.docx` → **ignorado** (en el piloto solo se procesan PDF).
-5. Deja los documentos nuevos o modificados en estado `pendiente` para los pasos 2 a 5 (parsing, chunking, embeddings, indexación).
-6. Registra la corrida y el detalle de cada novedad. En modo vigilancia, las corridas sin novedades no se guardan.
+5. Deja los documentos nuevos o modificados en estado `pendiente`.
+6. **Paso 5:** actualiza las fichas de los proyectos e indexa los documentos pendientes (texto, fragmentos y vectores).
+   Ver [Paso 5: indexación](#paso-5-indexación).
+7. Registra la corrida y el detalle de cada novedad. En modo vigilancia, las corridas sin novedades no se guardan.
 
 Protección: si MySQL no devuelve ninguna actividad pero el índice tiene documentos activos, la
 corrida se aborta, para no dar de baja todo el índice por un error de conexión o de configuración.
@@ -68,9 +70,9 @@ corrida se aborta, para no dar de baja todo el índice por un error de conexión
 
 | Estado      | Significado |
 |-------------|-------------|
-| `pendiente` | Copiado; falta parsing, chunking e indexación (pasos 2-5). |
+| `pendiente` | Copiado; falta indexarlo (pasos 2 a 5). Normalmente dura hasta el final de la misma corrida. |
 | `indexado`  | Consultable por el chat. Es el único estado que debe usar la Fase 2. |
-| `error`     | Ver `motivo`. Se reintenta en cada corrida. |
+| `error`     | Ver `motivo`. Si el problema es del PDF (sin texto, dañado), `error_indexacion` es verdadero y se reintenta recién cuando el archivo cambie o con `--reindexar`. Los demás (archivo no encontrado) se reintentan en cada corrida. |
 | `duplicado` | Mismo contenido que `duplicado_de`. |
 | `baja`      | La actividad ya no existe; sin páginas ni chunks. |
 
@@ -93,6 +95,7 @@ src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia
                              Extraccion/ con la lectura y limpieza de PDF del Paso 2
                              Fragmentacion/ con los fragmentos y las fichas del Paso 3
                              Embeddings/ con el modelo BGE-M3 en ONNX y el caché de vectores del Paso 4
+                             Indexacion/ con el indexador del Paso 5 (une los pasos 2 a 4 y guarda)
 src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
@@ -148,6 +151,7 @@ del conector en el piloto (Paso 7).
 | `Ingesta:ExtensionesPermitidas` | Por defecto `[".pdf"]`. |
 | `Ingesta:IntervaloVigilanciaSegundos` | Por defecto 120. |
 | `Ingesta:SegundosEstabilidadArchivo` | Por defecto 10. |
+| `Ingesta:MaxDocumentosPorCorrida` | Máximo de documentos a indexar por corrida. 0 (por defecto) = sin límite. Sirve para probar o para repartir la carga inicial. |
 | `Fragmentacion:TokensObjetivo` | Tamaño buscado de cada fragmento. Por defecto 400. |
 | `Fragmentacion:TokensSolapamiento` | Tokens que se repiten entre fragmentos consecutivos de una sección. Por defecto 70. |
 | `Fragmentacion:TokensMinimos` | Por debajo de esto un fragmento no se cierra al cambiar de sección. Por defecto 80. |
@@ -170,8 +174,11 @@ dotnet test
 REM Crear o actualizar el esquema en PostgreSQL (o aplicar db\esquema-inicial.sql a mano)
 Academia.Ingestor.exe --migrar
 
-REM Una corrida
+REM Una corrida (sincroniza e indexa lo pendiente)
 ejecutar-ingesta.bat
+
+REM Rehacer todo el índice después de cambiar reglas de limpieza o fragmentación
+Academia.Ingestor.exe --reindexar
 
 REM Vigilancia continua (Ctrl+C para salir)
 vigilar-ingesta.bat
@@ -191,18 +198,18 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 |------|-------------|--------|
 | 0 | Esqueleto, modelo de datos y migración | Hecho |
 | 1 | Sincronización con MySQL, detección de cambios, copia, corridas | Hecho. Probado contra las bases reales: 73 nuevos en la primera corrida, 73 sin cambios en la segunda |
-| 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | Hecho (falta conectarlo a la corrida en el Paso 5) |
-| 3 | Chunking (~400 tokens, solapamiento 70, encabezado de contexto) + ficha por proyecto | Hecho (falta conectarlo a la corrida en el Paso 5) |
-| 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Hecho y verificado (falta conectarlo a la corrida en el Paso 5) |
-| 5 | Indexación transaccional de `pendiente` → `indexado` | Pendiente |
+| 2 | Parsing del PDF por página (PdfPig), limpieza de encabezados y pies | Hecho |
+| 3 | Chunking (~400 tokens, solapamiento 70, encabezado de contexto) + ficha por proyecto | Hecho |
+| 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Hecho y verificado |
+| 5 | Indexación transaccional de `pendiente` → `indexado` | Hecho |
 | 6 | Reporte de corridas | Parcial (tablas y log hechos en el Paso 1) |
 | 7 | Integración con PostgreSQL/MySQL reales y piloto | Pendiente |
 | 8 | Instalación y publicación en el servidor | Pendiente |
 
 ## Paso 2: extracción de texto
 
-Código en `src/Academia.Ingestion/Extraccion/`. Todavía no está conectado a la corrida: por ahora solo se usa en el
-modo de revisión, que lee las copias de `CarpetaDatos\documentos` y escribe un reporte para revisarlo a mano.
+Código en `src/Academia.Ingestion/Extraccion/`. Lo usa la indexación del Paso 5. Además hay un modo de revisión, que
+lee las copias de `CarpetaDatos\documentos` y escribe un reporte para revisarlo a mano.
 
 ```bat
 Academia.Ingestor.exe --revisar-extraccion
@@ -292,12 +299,12 @@ en 447. También se enmascaran las direcciones y teléfonos de oficinas pública
 - [x] PDF escaneados (sin texto): quedan con error y el OCR queda fuera del piloto. El estado se aplica al conectar
       el Paso 5.
 - [x] Datos personales: se enmascaran antes de indexar.
-- [ ] Conectar la extracción con la indexación (se guarda en el Paso 5, junto con las páginas y los chunks).
+- [x] Conectar la extracción con la indexación (Paso 5).
 
 ## Paso 3: fragmentos y fichas
 
-Código en `src/Academia.Ingestion/Fragmentacion/`. Igual que el Paso 2, todavía no está conectado a la corrida: el
-Paso 5 guarda los fragmentos en la tabla `chunks`. Por ahora se revisa con:
+Código en `src/Academia.Ingestion/Fragmentacion/`. El Paso 5 guarda los fragmentos y las fichas en la tabla `chunks`.
+Para revisarlos sin escribir en la base:
 
 ```bat
 Academia.Ingestor.exe --revisar-fragmentos
@@ -360,8 +367,7 @@ Los fragmentos y las fichas van en la misma tabla `chunks`, para que la Fase 2 l
 
 ## Paso 4: embeddings
 
-Código en `src/Academia.Ingestion/Embeddings/`. Como los pasos anteriores, todavía no está conectado a la corrida:
-el Paso 5 guarda los vectores en `chunks.embedding`.
+Código en `src/Academia.Ingestion/Embeddings/`. El Paso 5 guarda los vectores en `chunks.embedding`.
 
 ```bat
 Academia.Ingestor.exe --verificar-modelo
@@ -424,12 +430,81 @@ Problemas que encontró la prueba, ya corregidos:
 - **"6- Bibliografía" no se reconocía como bibliografía:** ahora la numeración de los títulos acepta guion o
   paréntesis.
 
+## Paso 5: indexación
+
+Código en `src/Academia.Ingestion/Indexacion/Indexador.cs`. Corre al final de cada corrida, después de la
+sincronización del Paso 1, así que se dispara igual que ella: con `ejecutar-ingesta.bat` o en modo vigilancia, cuando
+se carga un informe final.
+
+### Qué hace, paso a paso
+
+1. **Fichas.** Arma la ficha de cada proyecto vigente y la compara con la guardada. Solo vuelve a calcular el vector
+   de las que cambiaron: metadatos nuevos en MySQL, un informe final que llegó o un proyecto "en curso" cuya fecha de
+   fin pasó. Borra las fichas de los proyectos que ya no existen.
+2. **Documentos.** Toma los documentos `pendiente`, más los `indexado` con otro modelo (o todos con `--reindexar`).
+   Por cada uno, en orden de `id_act`:
+   1. Extrae el texto (Paso 2) y lo fragmenta (Paso 3).
+   2. Calcula los vectores (Paso 4), usando el caché.
+   3. En **una sola transacción**: borra las páginas y chunks anteriores, inserta los nuevos y deja el documento en
+      `indexado` con idioma, páginas, cantidad de chunks, modelo y fecha. Si algo falla, no queda nada a medias.
+3. Registra cada documento indexado en `corrida_detalle` (resultado `indexado`, con la cantidad de fragmentos) y
+   suma `corridas.indexados` y `corridas.fichas`.
+
+El modelo (1,5 GB de memoria) se carga recién cuando hay un vector que no está en el caché: una corrida sin novedades
+no lo carga.
+
+### Errores
+
+| Tipo | Ejemplos | Qué pasa |
+|---|---|---|
+| Del PDF | Sin texto (escaneado), dañado, sin ningún fragmento útil | Queda en `error` con `error_indexacion = true` y el motivo. No se reintenta hasta que suban otra versión del archivo o se corra `--reindexar`. La ficha del proyecto igual dice que tiene informe final. |
+| Del entorno | Falta el modelo o el tokenizador, PostgreSQL no responde | El documento sigue `pendiente` y se reintenta en la próxima corrida. Si falta el modelo, la sincronización del Paso 1 igual se hace y la corrida termina con código 1. |
+
+### Esquema (migración `Paso5Indexacion`)
+
+- `documentos.error_indexacion`: distingue los errores del PDF de los demás.
+- `corridas.indexados` y `corridas.fichas`.
+- `corrida_detalle.resultado` acepta `indexado`.
+
+### Cancelar y retomar
+
+Con Ctrl+C la corrida termina el lote en curso y sale. Los documentos ya indexados quedan guardados, y el caché
+conserva los vectores calculados (se guarda cada 64), así que la corrida siguiente retoma donde quedó.
+`Ingesta:MaxDocumentosPorCorrida` permite repartir la carga inicial en varias corridas.
+
+### Prueba con datos reales (3 informes + 135 fichas)
+
+Corrida con `--Ingesta:MaxDocumentosPorCorrida=3`:
+
+| | |
+|---|---|
+| Fichas | 135 guardadas; se calcularon 73 vectores (el resto salió del caché del Paso 4), 3,5 min |
+| Informe 291 | 33 fragmentos, 26 páginas, 1,2 min |
+| Informe 292 | 48 fragmentos, 46 páginas, 2 descartados, 1,6 min |
+| Informe 293 | 119 fragmentos, 146 páginas, 3,1 min |
+| Total | 9,6 min, 0 errores. Unos 2,2 s por fragmento |
+
+Comprobado en PostgreSQL:
+- Los 200 fragmentos y las 135 fichas tienen su vector.
+- La búsqueda por vector usa el índice HNSW y devuelve, para un fragmento del problema de investigación de 292, las
+  otras partes de esa sección y la metodología del mismo informe.
+- La búsqueda por palabras (`tsv`) encuentra "metodología encuesta" sin tildes en 293.
+
+### Carga inicial completa (los otros 70 informes)
+
+| | |
+|---|---|
+| Duración | 2 h 15 min (21:14 a 23:29), sin errores. Unos 1,5 s por fragmento, menos de lo estimado en el Paso 4 |
+| Índice | 73 informes `indexado`, 4.143 páginas, 5.227 fragmentos y 135 fichas, todos con vector |
+| Tamaño | Base PostgreSQL: 104 MB. Caché de vectores: 22 MB |
+| Corrida siguiente sin novedades | 9 s, sin cargar el modelo |
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
 - [x] Paso 3: fragmentos por sección y ficha por proyecto.
 - [x] Paso 4: embeddings BGE-M3 en ONNX (CPU). Falta medir en la PC de la demo, si no es esta.
-- [ ] Paso 5: indexación transaccional `pendiente` → `indexado`, que guarde páginas y chunks y conecte el disparo.
+- [x] Paso 5: indexación transaccional `pendiente` → `indexado`, conectada a la corrida.
+- [x] Carga inicial completa de los 73 informes (2 h 15 min).
 - [ ] Paso 6: reporte de corridas.
 - [ ] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso CU-01 a CU-08.
 - [ ] Paso 8: instalación en la PC de la demo (bases como servicio, ingestor programado o en vigilancia).

@@ -405,3 +405,49 @@ BEGIN
 END $EF$;
 COMMIT;
 
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214000257_Paso5Indexacion') THEN
+    ALTER TABLE corrida_detalle DROP CONSTRAINT ck_corrida_detalle_resultado;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214000257_Paso5Indexacion') THEN
+    ALTER TABLE documentos ADD error_indexacion boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214000257_Paso5Indexacion') THEN
+    ALTER TABLE corridas ADD fichas integer NOT NULL DEFAULT 0;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214000257_Paso5Indexacion') THEN
+    ALTER TABLE corridas ADD indexados integer NOT NULL DEFAULT 0;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214000257_Paso5Indexacion') THEN
+    ALTER TABLE corrida_detalle ADD CONSTRAINT ck_corrida_detalle_resultado CHECK (resultado IN ('nuevo', 'modificado', 'reactivado', 'sin_cambios', 'duplicado', 'baja', 'en_uso', 'ignorado', 'error', 'indexado'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214000257_Paso5Indexacion') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261214000257_Paso5Indexacion', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+

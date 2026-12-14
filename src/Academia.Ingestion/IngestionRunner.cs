@@ -24,6 +24,7 @@ public sealed record ResultadoEjecucion(CodigoSalida Codigo, Corrida? Corrida);
 /// <item>Da de baja los documentos cuya actividad ya no existe o dejo de ser indexable.</item>
 /// <item>Por cada actividad: detecta si es nueva, si cambio (tamano/fecha y luego hash) o si es duplicada;
 /// copia el PDF a la carpeta interna y deja el documento en estado Pendiente para los pasos 2 a 5.</item>
+/// <item>Paso 5 (si hay <see cref="IIndexador"/>): actualiza las fichas e indexa los documentos pendientes.</item>
 /// <item>Registra la corrida y el resultado de cada archivo con novedades.</item>
 /// </list>
 /// El sitio PHP no se modifica: los PDF originales quedan donde los usa el visor.
@@ -34,12 +35,14 @@ public sealed class IngestionRunner(
     IRunLock bloqueo,
     IOptions<OpcionesIngesta> opciones,
     TimeProvider reloj,
-    ILogger<IngestionRunner> log)
+    ILogger<IngestionRunner> log,
+    IIndexador? indexador = null)
 {
     private readonly OpcionesIngesta _op = opciones.Value;
     private readonly ResolvedorRutas _rutas = new(opciones.Value.RaizSitio);
 
-    public async Task<ResultadoEjecucion> EjecutarAsync(ModoCorrida modo, CancellationToken ct)
+    /// <param name="reindexar">True para rehacer tambien los documentos ya indexados (ver <see cref="IIndexador"/>).</param>
+    public async Task<ResultadoEjecucion> EjecutarAsync(ModoCorrida modo, CancellationToken ct, bool reindexar = false)
     {
         using var tomado = bloqueo.IntentarAdquirir();
         if (tomado is null)
@@ -51,7 +54,7 @@ public sealed class IngestionRunner(
         var corrida = new Corrida { Inicio = Ahora(), Modo = modo };
         try
         {
-            await ProcesarAsync(corrida, ct);
+            await ProcesarAsync(corrida, reindexar, ct);
             corrida.Estado = corrida.Errores > 0 ? EstadoCorrida.ConErrores : EstadoCorrida.Ok;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -82,7 +85,7 @@ public sealed class IngestionRunner(
         return new(codigo, corrida);
     }
 
-    private async Task ProcesarAsync(Corrida corrida, CancellationToken ct)
+    private async Task ProcesarAsync(Corrida corrida, bool reindexar, CancellationToken ct)
     {
         Directory.CreateDirectory(_op.CarpetaDocumentos);
         Directory.CreateDirectory(_op.CarpetaTemporal);
@@ -120,6 +123,9 @@ public sealed class IngestionRunner(
             await EjecutarSeguroAsync(corrida, actividad.IdAct, NombreDe(actividad.RutaPdf),
                 () => ProcesarActividadAsync(actividad, documentos, ct));
         }
+
+        if (indexador is not null)
+            await indexador.IndexarAsync(corrida, documentos, origen.Proyectos, reindexar, ct);
     }
 
     /// <summary>Procesa una actividad y registra el resultado; un fallo inesperado afecta solo a ese archivo.</summary>
@@ -238,7 +244,9 @@ public sealed class IngestionRunner(
         var ahora = Ahora();
 
         // Mismo contenido que lo ya registrado (el archivo se "toco" o se renombro): solo se actualizan los datos del origen.
-        if (existente is { TieneContenidoPropio: true } && existente.HashSha256 == copia.HashSha256 && File.Exists(existente.RutaCopia))
+        // Incluye el PDF que ya fallo al indexarse por su contenido: se reintenta recien cuando el contenido cambie.
+        var mismoContenido = existente is { TieneContenidoPropio: true } || existente is { Estado: EstadoDocumento.Error, ErrorIndexacion: true };
+        if (mismoContenido && existente!.HashSha256 == copia.HashSha256 && File.Exists(existente.RutaCopia))
         {
             ActualizarDatosActividad(existente, act, nombre);
             existente.RutaPublica = rutaPublica;
@@ -322,6 +330,7 @@ public sealed class IngestionRunner(
             // Si estaba indexado, sus paginas y chunks se conservan pero dejan de ser consultables (estado Error).
             ActualizarDatosActividad(doc, act, NombreDe(act.RutaPdf));
             doc.Estado = EstadoDocumento.Error;
+            doc.ErrorIndexacion = false;
             doc.Motivo = motivo;
             doc.FechaActualizacion = Ahora();
             await repositorio.GuardarDocumentoAsync(doc, false, ct);
@@ -352,6 +361,8 @@ public sealed class IngestionRunner(
         return d.Estado switch
         {
             EstadoDocumento.Pendiente or EstadoDocumento.Indexado => File.Exists(d.RutaCopia),
+            // Un PDF que fallo por su contenido sigue igual mientras no cambie (no se reintenta en cada corrida).
+            EstadoDocumento.Error => d.ErrorIndexacion && File.Exists(d.RutaCopia),
             // Un duplicado sigue siendolo mientras el original exista y tenga contenido propio.
             EstadoDocumento.Duplicado => documentos.Values.Any(o => o.DocumentoId == d.DuplicadoDe && o.TieneContenidoPropio),
             _ => false
@@ -374,6 +385,7 @@ public sealed class IngestionRunner(
         d.TotalChunks = null;
         d.ModeloEmbedding = null;
         d.FechaIndexacion = null;
+        d.ErrorIndexacion = false;
     }
 
     private static Documento NuevoDocumento(ActividadOrigen act, DateTime ahora) => new()
@@ -418,8 +430,10 @@ public sealed class IngestionRunner(
         var nivel = c.Modo == ModoCorrida.Vigilancia && !c.TieneNovedades ? LogLevel.Debug : LogLevel.Information;
         log.Log(nivel,
             "Corrida {Estado}: {Candidatos} candidatos | nuevos {Nuevos}, modificados {Modificados}, reactivados {Reactivados}, " +
-            "sin cambios {SinCambios}, duplicados {Duplicados}, bajas {Bajas}, en uso {EnUso}, ignorados {Ignorados}, errores {Errores}.",
-            c.Estado, c.Candidatos, c.Nuevos, c.Modificados, c.Reactivados, c.SinCambios, c.Duplicados, c.Bajas, c.EnUso, c.Ignorados, c.Errores);
+            "sin cambios {SinCambios}, duplicados {Duplicados}, bajas {Bajas}, en uso {EnUso}, ignorados {Ignorados}, errores {Errores} | " +
+            "indexados {Indexados}, fichas actualizadas {Fichas}.",
+            c.Estado, c.Candidatos, c.Nuevos, c.Modificados, c.Reactivados, c.SinCambios, c.Duplicados, c.Bajas, c.EnUso, c.Ignorados, c.Errores,
+            c.Indexados, c.Fichas);
     }
 
     private sealed record Resultado(ResultadoArchivo Tipo, Documento? Documento, string? Motivo, bool EsNovedad);

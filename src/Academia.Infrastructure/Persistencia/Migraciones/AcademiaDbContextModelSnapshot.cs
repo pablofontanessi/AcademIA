@@ -156,6 +156,10 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("character varying(20)")
                         .HasColumnName("estado");
 
+                    b.Property<int>("Fichas")
+                        .HasColumnType("integer")
+                        .HasColumnName("fichas");
+
                     b.Property<DateTime?>("Fin")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("fin");
@@ -163,6 +167,10 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                     b.Property<int>("Ignorados")
                         .HasColumnType("integer")
                         .HasColumnName("ignorados");
+
+                    b.Property<int>("Indexados")
+                        .HasColumnType("integer")
+                        .HasColumnName("indexados");
 
                     b.Property<DateTime>("Inicio")
                         .HasColumnType("timestamp with time zone")
@@ -253,7 +261,7 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
 
                     b.ToTable("corrida_detalle", null, t =>
                         {
-                            t.HasCheckConstraint("ck_corrida_detalle_resultado", "resultado IN ('nuevo', 'modificado', 'reactivado', 'sin_cambios', 'duplicado', 'baja', 'en_uso', 'ignorado', 'error')");
+                            t.HasCheckConstraint("ck_corrida_detalle_resultado", "resultado IN ('nuevo', 'modificado', 'reactivado', 'sin_cambios', 'duplicado', 'baja', 'en_uso', 'ignorado', 'error', 'indexado')");
                         });
                 });
 
@@ -266,6 +274,10 @@ namespace Academia.Infrastructure.Persistencia.Migraciones
                     b.Property<Guid?>("DuplicadoDe")
                         .HasColumnType("uuid")
                         .HasColumnName("duplicado_de");
+
+                    b.Property<bool>("ErrorIndexacion")
+                        .HasColumnType("boolean")
+                        .HasColumnName("error_indexacion");
 
                     b.Property<string>("Estado")
                         .IsRequired()

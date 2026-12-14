@@ -27,7 +27,15 @@ public sealed class OpcionesIngesta
     /// <summary>Un archivo modificado hace menos de estos segundos se considera "en copia" y se deja para la proxima corrida.</summary>
     public int SegundosEstabilidadArchivo { get; set; } = 10;
 
+    /// <summary>
+    /// Maximo de documentos a indexar por corrida (0 = sin limite). Sirve para probar con pocos documentos o para
+    /// repartir la carga inicial: los que quedan se indexan en las corridas siguientes.
+    /// </summary>
+    public int MaxDocumentosPorCorrida { get; set; }
+
     public string CarpetaDocumentos => Path.Combine(CarpetaDatos, "documentos");
+    /// <summary>Vectores ya calculados (ver CacheEmbeddings).</summary>
+    public string RutaCacheEmbeddings => Path.Combine(CarpetaDatos, "embeddings", "cache-bge-m3.bin");
     public string CarpetaTemporal => Path.Combine(CarpetaDatos, "tmp");
     public string CarpetaLogs => Path.Combine(CarpetaDatos, "logs");
     public string RutaBloqueo => Path.Combine(CarpetaDatos, ".ingesta.lock");
@@ -56,6 +64,8 @@ public sealed class OpcionesIngesta
             errores.Add("Ingesta:CarpetaDatos no puede estar dentro del sitio PHP (el ingestor no escribe en el sitio).");
         if (IntervaloVigilanciaSegundos < 10)
             errores.Add("Ingesta:IntervaloVigilanciaSegundos debe ser al menos 10.");
+        if (MaxDocumentosPorCorrida < 0)
+            errores.Add("Ingesta:MaxDocumentosPorCorrida no puede ser negativo (0 = sin limite).");
         if (SegundosEstabilidadArchivo < 0)
             errores.Add("Ingesta:SegundosEstabilidadArchivo no puede ser negativo.");
         return errores;

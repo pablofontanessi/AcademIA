@@ -36,11 +36,14 @@ public sealed class Escenario : IDisposable
         SegundosEstabilidadArchivo = 10
     };
 
-    public IngestionRunner Runner() => new(Fuente, Repo, Bloqueo ?? new FileRunLock(Opciones.RutaBloqueo),
-        Options.Create(Opciones), Reloj, NullLogger<IngestionRunner>.Instance);
+    /// <summary>Paso 5 de las pruebas: null = solo la sincronizacion del Paso 1.</summary>
+    public IIndexador? Indexador { get; set; }
 
-    public Task<ResultadoEjecucion> CorrerAsync(ModoCorrida modo = ModoCorrida.Manual) =>
-        Runner().EjecutarAsync(modo, CancellationToken.None);
+    public IngestionRunner Runner() => new(Fuente, Repo, Bloqueo ?? new FileRunLock(Opciones.RutaBloqueo),
+        Options.Create(Opciones), Reloj, NullLogger<IngestionRunner>.Instance, Indexador);
+
+    public Task<ResultadoEjecucion> CorrerAsync(ModoCorrida modo = ModoCorrida.Manual, bool reindexar = false) =>
+        Runner().EjecutarAsync(modo, CancellationToken.None, reindexar);
 
     /// <summary>Escribe un PDF en el sitio con fecha "hace una hora" (estable) y devuelve la ruta tal como la guarda MySQL.</summary>
     public string EscribirPdf(string nombre, string contenido, TimeSpan? antiguedad = null)
@@ -119,6 +122,35 @@ public sealed class RepositorioFalso : IRepositorioIndice
     public Task GuardarCorridaAsync(Corrida corrida, CancellationToken ct)
     {
         Corridas.Add(corrida);
+        return Task.CompletedTask;
+    }
+
+    // Paso 5
+    public Dictionary<Guid, List<Pagina>> Paginas { get; } = [];
+    public Dictionary<Guid, List<Chunk>> Chunks { get; } = [];
+    public Dictionary<int, Chunk> Fichas { get; } = [];
+    public int GuardadosFichas { get; private set; }
+    /// <summary>Si se asigna, GuardarIndexacionAsync falla con esta excepcion (base caida).</summary>
+    public Exception? FallaIndexacion { get; set; }
+
+    public Task GuardarIndexacionAsync(Documento documento, IReadOnlyList<Pagina> paginas, IReadOnlyList<Chunk> chunks, CancellationToken ct)
+    {
+        if (FallaIndexacion is not null) throw FallaIndexacion;
+        Documentos[documento.IdAct] = documento;
+        Paginas[documento.DocumentoId] = paginas.ToList();
+        Chunks[documento.DocumentoId] = chunks.ToList();
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<FichaGuardada>> CargarFichasAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<FichaGuardada>>(
+            Fichas.Values.Select(f => new FichaGuardada(f.IdInv, f.Contexto, f.Texto, f.Embedding is not null)).ToList());
+
+    public Task GuardarFichasAsync(IReadOnlyList<Chunk> fichas, IReadOnlyCollection<int> borrarIdInv, CancellationToken ct)
+    {
+        foreach (var id in borrarIdInv) Fichas.Remove(id);
+        foreach (var f in fichas) Fichas[f.IdInv] = f;
+        GuardadosFichas++;
         return Task.CompletedTask;
     }
 }

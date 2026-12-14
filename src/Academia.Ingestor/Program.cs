@@ -5,6 +5,7 @@ using Academia.Ingestion;
 using Academia.Ingestion.Embeddings;
 using Academia.Ingestion.Extraccion;
 using Academia.Ingestion.Fragmentacion;
+using Academia.Ingestion.Indexacion;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,7 +15,9 @@ using Microsoft.Extensions.Options;
 using Serilog;
 
 // AcademIA - Ingestor (Fase 1).
-//   Academia.Ingestor.exe              una corrida y termina (codigo de salida 0/1/2/3)
+//   Academia.Ingestor.exe              una corrida (sincroniza con MySQL e indexa lo pendiente) y termina (codigo de salida 0/1/2/3)
+//   Academia.Ingestor.exe --reindexar  igual, pero rehace tambien los documentos ya indexados y todas las fichas
+//                                      (despues de cambiar las reglas de limpieza/fragmentacion o el modelo)
 //   Academia.Ingestor.exe --vigilar    corre cada Ingesta:IntervaloVigilanciaSegundos hasta Ctrl+C
 //   Academia.Ingestor.exe --migrar     crea/actualiza el esquema en PostgreSQL y termina
 //   Academia.Ingestor.exe --revisar-extraccion [--Revision:Filtro=texto]
@@ -34,7 +37,8 @@ var revisarExtraccion = args.Contains("--revisar-extraccion", StringComparer.Ord
 var revisarFragmentos = args.Contains("--revisar-fragmentos", StringComparer.OrdinalIgnoreCase);
 var verificarModelo = args.Contains("--verificar-modelo", StringComparer.OrdinalIgnoreCase);
 var probarBusqueda = args.Contains("--probar-busqueda", StringComparer.OrdinalIgnoreCase);
-string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda"];
+var reindexar = args.Contains("--reindexar", StringComparer.OrdinalIgnoreCase);
+string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda", "--reindexar"];
 var argsConfig = args.Where(a => !modos.Contains(a, StringComparer.OrdinalIgnoreCase)).ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -74,6 +78,14 @@ builder.Services.AddSingleton<PruebaBusqueda>();
 builder.Services.AddSingleton(sp => new Fragmentador(
     sp.GetRequiredService<IContadorTokens>(), sp.GetRequiredService<IOptions<OpcionesFragmentacion>>().Value));
 builder.Services.AddSingleton<RevisionFragmentacion>();
+// Paso 5. El modelo, el tokenizador y el cache se piden recien cuando hacen falta (Func): una corrida sin novedades
+// no los carga, y si falta el modelo la sincronizacion del Paso 1 igual se hace.
+builder.Services.AddSingleton<Func<IContadorTokens>>(sp => () => sp.GetRequiredService<IContadorTokens>());
+builder.Services.AddSingleton<Func<Fragmentador>>(sp => () => sp.GetRequiredService<Fragmentador>());
+builder.Services.AddSingleton<Func<IGeneradorEmbeddings>>(sp => () => sp.GetRequiredService<IGeneradorEmbeddings>());
+builder.Services.AddSingleton<Func<CacheEmbeddings>>(sp => () => new CacheEmbeddings(
+    sp.GetRequiredService<IOptions<OpcionesIngesta>>().Value.RutaCacheEmbeddings));
+builder.Services.AddScoped<IIndexador, Indexador>();
 
 try
 {
@@ -135,7 +147,7 @@ try
         if (archivos is { Length: > 0 })
             documentos = documentos.Where(d => d.RutaCopia is not null
                 && archivos.Any(a => Path.GetFileName(d.RutaCopia).StartsWith(a, StringComparison.OrdinalIgnoreCase))).ToList();
-        var cache = new CacheEmbeddings(Path.Combine(opcionesIngesta.CarpetaDatos, "embeddings", "cache-bge-m3.bin"));
+        var cache = new CacheEmbeddings(opcionesIngesta.RutaCacheEmbeddings);
         host.Services.GetRequiredService<PruebaBusqueda>().Ejecutar(documentos, proyectos, conInforme, consultas, maxDocumentos, cache,
             Path.Combine(opcionesIngesta.CarpetaDatos, "revision-busqueda"), CancellationToken.None);
         return (int)CodigoSalida.Ok;
@@ -173,7 +185,7 @@ try
 
     if (!vigilar)
     {
-        var r = await EjecutarCorridaAsync(host.Services, ModoCorrida.Manual, cts.Token);
+        var r = await EjecutarCorridaAsync(host.Services, ModoCorrida.Manual, cts.Token, reindexar);
         return (int)r.Codigo;
     }
 
@@ -204,9 +216,10 @@ finally
 }
 
 // Un scope (y un DbContext) nuevo por corrida, para no acumular entidades en modo vigilancia.
-static async Task<ResultadoEjecucion> EjecutarCorridaAsync(IServiceProvider servicios, ModoCorrida modo, CancellationToken ct)
+static async Task<ResultadoEjecucion> EjecutarCorridaAsync(IServiceProvider servicios, ModoCorrida modo, CancellationToken ct,
+    bool reindexar = false)
 {
     await using var scope = servicios.CreateAsyncScope();
     var runner = scope.ServiceProvider.GetRequiredService<IngestionRunner>();
-    return await runner.EjecutarAsync(modo, ct);
+    return await runner.EjecutarAsync(modo, ct, reindexar);
 }

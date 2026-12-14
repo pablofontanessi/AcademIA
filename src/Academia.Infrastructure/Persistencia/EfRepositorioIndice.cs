@@ -85,4 +85,62 @@ public sealed class EfRepositorioIndice(AcademiaDbContext db) : IRepositorioIndi
         db.Corridas.Add(corrida);
         await db.SaveChangesAsync(ct);
     }
+
+    public async Task GuardarIndexacionAsync(Documento documento, IReadOnlyList<Pagina> paginas, IReadOnlyList<Chunk> chunks, CancellationToken ct)
+    {
+        if (db.Entry(documento).State == EntityState.Detached) db.Documentos.Attach(documento).State = EntityState.Modified;
+        var entrada = db.Entry(documento);
+        try
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.Chunks.Where(c => c.DocumentoId == documento.DocumentoId).ExecuteDeleteAsync(ct);
+            await db.Paginas.Where(p => p.DocumentoId == documento.DocumentoId).ExecuteDeleteAsync(ct);
+            db.Paginas.AddRange(paginas);
+            db.Chunks.AddRange(chunks);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            try { await entrada.ReloadAsync(CancellationToken.None); }
+            catch { entrada.State = EntityState.Detached; }
+            throw;
+        }
+        finally
+        {
+            // Los textos y vectores no se vuelven a usar en la corrida: no acumularlos en memoria.
+            Soltar(paginas);
+            Soltar(chunks);
+            documento.Paginas.Clear();
+            documento.Chunks.Clear();
+        }
+    }
+
+    public async Task<IReadOnlyList<FichaGuardada>> CargarFichasAsync(CancellationToken ct) =>
+        await db.Chunks.AsNoTracking()
+            .Where(c => c.Tipo == TipoChunk.Ficha)
+            .Select(c => new FichaGuardada(c.IdInv, c.Contexto, c.Texto, c.Embedding != null))
+            .ToListAsync(ct);
+
+    public async Task GuardarFichasAsync(IReadOnlyList<Chunk> fichas, IReadOnlyCollection<int> borrarIdInv, CancellationToken ct)
+    {
+        var reemplazar = fichas.Select(f => f.IdInv).Concat(borrarIdInv).Distinct().ToList();
+        try
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.Chunks.Where(c => c.Tipo == TipoChunk.Ficha && reemplazar.Contains(c.IdInv)).ExecuteDeleteAsync(ct);
+            db.Chunks.AddRange(fichas);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        finally
+        {
+            Soltar(fichas);
+        }
+    }
+
+    private void Soltar<T>(IEnumerable<T> entidades) where T : class
+    {
+        foreach (var e in entidades) db.Entry(e).State = EntityState.Detached;
+    }
 }

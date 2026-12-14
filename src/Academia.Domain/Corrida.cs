@@ -18,6 +18,10 @@ public class Corrida
     public int EnUso { get; set; }
     public int Ignorados { get; set; }
     public int Errores { get; set; }
+    /// <summary>Documentos indexados en la corrida (Paso 5).</summary>
+    public int Indexados { get; set; }
+    /// <summary>Fichas de proyecto creadas, actualizadas o borradas en la corrida.</summary>
+    public int Fichas { get; set; }
     public string? Mensaje { get; set; }
 
     public List<CorridaDetalle> Detalles { get; set; } = [];
@@ -35,6 +39,7 @@ public class Corrida
             case ResultadoArchivo.EnUso: EnUso++; break;
             case ResultadoArchivo.Ignorado: Ignorados++; break;
             case ResultadoArchivo.Error: Errores++; break;
+            case ResultadoArchivo.Indexado: Indexados++; break;
         }
     }
 

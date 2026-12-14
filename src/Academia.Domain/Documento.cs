@@ -47,6 +47,13 @@ public class Documento
     public string? Motivo { get; set; }
     public Guid? DuplicadoDe { get; set; }
 
+    /// <summary>
+    /// True si el error es del contenido del PDF (sin texto, dañado, sin fragmentos utiles), detectado al indexarlo
+    /// (Paso 5). Ese error no se reintenta en cada corrida: solo si el archivo cambia o se corre con --reindexar.
+    /// Los errores de otro tipo (archivo no encontrado) se reintentan siempre.
+    /// </summary>
+    public bool ErrorIndexacion { get; set; }
+
     // Completados por los pasos 2 a 5.
     public string? Idioma { get; set; }
     public int? TotalPaginas { get; set; }
