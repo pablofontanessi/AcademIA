@@ -5,5 +5,5 @@ REM Opcional: reporte-ingesta.bat --Reporte:Corridas=50
 setlocal
 cd /d "%~dp0"
 chcp 65001 > nul
-Academia.Ingestor.exe --reporte %*
+"%~dp0Academia.Ingestor.exe" --reporte %*
 exit /b %ERRORLEVEL%

@@ -1,0 +1,53 @@
+{
+  "descripcion": "Consultas de prueba del piloto (Paso 7). 'esperados' son los id_inv de los proyectos que deberian aparecer. Las consultas se escribieron a partir de los titulos y resumenes, con otras palabras. Se pueden agregar consultas reales de los investigadores.",
+  "consultas": [
+    { "id": "CU01-01", "caso": "CU-01", "consulta": "¿Hay investigaciones sobre turismo rural y narrativas transmedia?", "esperados": [112, 128, 79] },
+    { "id": "CU01-02", "caso": "CU-01", "consulta": "¿Se estudió la ludopatía o las apuestas online en adolescentes?", "esperados": [119, 146] },
+    { "id": "CU01-03", "caso": "CU-01", "consulta": "seguridad informática frente a la inteligencia artificial", "esperados": [117, 131] },
+    { "id": "CU01-04", "caso": "CU-01", "consulta": "impacto de la pandemia de covid en los comercios de la ciudad", "esperados": [92] },
+    { "id": "CU01-05", "caso": "CU-01", "consulta": "relación entre el mercado de seguros y el crecimiento de la economía argentina", "esperados": [91] },
+    { "id": "CU01-06", "caso": "CU-01", "consulta": "diferencias de sueldo entre hombres y mujeres", "esperados": [75] },
+    { "id": "CU01-07", "caso": "CU-01", "consulta": "estereotipos de género al elegir una carrera universitaria", "esperados": [110, 37] },
+    { "id": "CU01-08", "caso": "CU-01", "consulta": "derecho de los adultos mayores al esparcimiento", "esperados": [63] },
+    { "id": "CU01-09", "caso": "CU-01", "consulta": "responsabilidad legal de los influencers en Instagram", "esperados": [130] },
+    { "id": "CU01-10", "caso": "CU-01", "consulta": "factores de riesgo en el consumo de drogas", "esperados": [86, 6, 19] },
+    { "id": "CU01-11", "caso": "CU-01", "consulta": "ahorro de energía con internet de las cosas", "esperados": [59, 67] },
+    { "id": "CU01-12", "caso": "CU-01", "consulta": "minería de datos sobre la navegación en una tienda online", "esperados": [49] },
+    { "id": "CU01-13", "caso": "CU-01", "consulta": "migrantes de Senegal y la religión musulmana", "esperados": [102] },
+    { "id": "CU01-14", "caso": "CU-01", "consulta": "impuestos municipales y oficina de recaudación", "esperados": [106, 87, 95, 142] },
+    { "id": "CU01-15", "caso": "CU-01", "consulta": "situación económica y financiera de los clubes de fútbol", "esperados": [115] },
+    { "id": "CU01-16", "caso": "CU-01", "consulta": "prevención del delito urbano en jóvenes", "esperados": [47, 57] },
+    { "id": "CU01-17", "caso": "CU-01", "consulta": "temperamento y carácter para predecir trastornos de la personalidad", "esperados": [103, 13, 134] },
+    { "id": "CU01-18", "caso": "CU-01", "consulta": "reintegro del IVA a los exportadores", "esperados": [104, 96] },
+    { "id": "CU01-19", "caso": "CU-01", "consulta": "economía verde e innovación sustentable", "esperados": [105, 121] },
+    { "id": "CU01-20", "caso": "CU-01", "consulta": "contaminación lumínica", "esperados": [21] },
+    { "id": "CU01-21", "caso": "CU-01", "consulta": "orientación vocacional en la escuela secundaria", "esperados": [76, 108, 18] },
+    { "id": "CU01-22", "caso": "CU-01", "consulta": "corredor turístico de la ruta 70 hasta Esperanza", "esperados": [114] },
+    { "id": "CU01-23", "caso": "CU-01", "consulta": "imagen institucional de la universidad en la comunidad", "esperados": [113, 127, 15] },
+    { "id": "CU01-24", "caso": "CU-01", "consulta": "control de concurrencia en bases de datos orientadas a objetos", "esperados": [38, 44] },
+
+    { "id": "CU03-01", "caso": "CU-03", "consulta": "¿Qué limitaciones tiene la ciudad para ser sede de congresos y eventos?", "esperados": [60, 68] },
+    { "id": "CU03-02", "caso": "CU-03", "consulta": "¿Qué vulnerabilidades tienen los sistemas operativos Windows?", "esperados": [131] },
+    { "id": "CU03-03", "caso": "CU-03", "consulta": "¿Cómo afectó el aislamiento obligatorio a las ventas de los comercios?", "esperados": [92] },
+    { "id": "CU03-04", "caso": "CU-03", "consulta": "¿Qué rasgos de personalidad se asocian a las adicciones tecnológicas?", "esperados": [13] },
+    { "id": "CU03-05", "caso": "CU-03", "consulta": "¿Cómo se diseñan las políticas culturales del municipio?", "esperados": [84] },
+
+    { "id": "CU02-01", "caso": "CU-02", "consulta": "violencia", "filtros": { "carrera": "psicologia" }, "esperados": [123, 126, 135] },
+    { "id": "CU02-02", "caso": "CU-02", "consulta": "turismo", "filtros": { "anioDesde": 2023 }, "esperados": [83, 112, 114, 132, 128, 79, 81, 144] },
+    { "id": "CU02-03", "caso": "CU-02", "consulta": "perspectiva de género", "filtros": { "carrera": "abogacia" }, "esperados": [85, 110] },
+    { "id": "CU02-04", "caso": "CU-02", "consulta": "narrativa transmedia", "filtros": { "autorDelProyecto": 112 }, "esperados": [112] },
+    { "id": "CU02-05", "caso": "CU-02", "consulta": "educación y tecnología", "filtros": { "soloConInforme": true, "carrera": "informatica" }, "esperados": [109, 52] },
+
+    { "id": "CU05-01", "caso": "CU-05", "relacionadosDe": 112, "esperados": [128, 79] },
+    { "id": "CU05-02", "caso": "CU-05", "relacionadosDe": 105, "esperados": [121, 143] },
+    { "id": "CU05-03", "caso": "CU-05", "relacionadosDe": 119, "esperados": [146] },
+    { "id": "CU05-04", "caso": "CU-05", "relacionadosDe": 38, "esperados": [44] },
+    { "id": "CU05-05", "caso": "CU-05", "relacionadosDe": 47, "esperados": [57] },
+
+    { "id": "NEG-01", "caso": "CU-01", "consulta": "receta de alfajores de dulce de leche", "sinEvidencia": true },
+    { "id": "NEG-02", "caso": "CU-01", "consulta": "astrofísica y formación de agujeros negros", "sinEvidencia": true },
+    { "id": "NEG-03", "caso": "CU-01", "consulta": "rendimiento del cultivo de soja transgénica por hectárea", "sinEvidencia": true },
+    { "id": "NEG-04", "caso": "CU-01", "consulta": "programación de videojuegos en Unity", "sinEvidencia": true },
+    { "id": "NEG-05", "caso": "CU-03", "consulta": "¿Cuál es la dosis recomendada de ibuprofeno para un adulto?", "sinEvidencia": true }
+  ]
+}

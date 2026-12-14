@@ -98,7 +98,8 @@ src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia
                              Embeddings/ con el modelo BGE-M3 en ONNX y el caché de vectores del Paso 4
                              Indexacion/ con el indexador del Paso 5 (une los pasos 2 a 4 y guarda)
                              Reportes/ con los reportes de corrida y de estado del Paso 6
-src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL
+src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL;
+                             Busqueda/ con la búsqueda híbrida y el piloto del Paso 7
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
 db/esquema-inicial.sql       Script SQL idempotente generado desde las migraciones
@@ -162,6 +163,10 @@ del conector en el piloto (Paso 7).
 | `Modelo:TamanoLote` / `Modelo:TokensPorLote` | Textos por lote y tope de tokens por lote. Por defecto 8 y 4096. |
 | `Modelo:MaxTokens` | Largo máximo de entrada (BGE-M3 acepta 8192). |
 | `Modelo:Hilos` | Hilos de ONNX Runtime. 0 = automático. |
+| `Busqueda:UrlBaseSitio` | URL pública del sitio para los enlaces a los PDF. Por defecto `http://localhost/investigacion`. |
+| `Busqueda:UmbralSimilitud` | Similitud mínima para mostrar un proyecto; por debajo se responde "sin evidencia". Por defecto 0,55 (calibrado en el piloto). |
+| `Busqueda:UmbralRelacionados` | Lo mismo para proyectos relacionados (CU-05). Por defecto 0,65. |
+| `Busqueda:Candidatos` / `Busqueda:FragmentosPorProyecto` | Chunks que trae cada búsqueda antes de combinar (60) y fragmentos por proyecto (3). |
 
 Las contraseñas **no** van en el archivo: se definen como variables de entorno
 `ConnectionStrings__Indice` y `ConnectionStrings__Investigaciones`. Cualquier clave también se puede
@@ -187,6 +192,13 @@ vigilar-ingesta.bat
 
 REM Estado del índice y últimas corridas (no procesa nada)
 reporte-ingesta.bat
+
+REM Consultar el índice como lo hará el chat (Paso 7)
+consultar-indice.bat "existe alguna investigación sobre turismo rural"
+consultar-indice.bat "violencia" --Busqueda:Carrera=psicologia --Busqueda:AnioDesde=2015
+
+REM Piloto: criterios de aceptación + consultas de prueba de los casos de uso
+Academia.Ingestor.exe --piloto
 ```
 
 Códigos de salida: `0` OK · `1` hubo archivos con error · `2` ya hay una corrida en curso · `3` fallo general o configuración inválida.
@@ -208,7 +220,7 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 | 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Hecho y verificado |
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Hecho |
 | 6 | Registro de corridas, logs y reporte final | Hecho |
-| 7 | Integración con PostgreSQL/MySQL reales y piloto | Pendiente |
+| 7 | Integración con PostgreSQL/MySQL reales y piloto | Hecho: criterios de aceptación OK, 39 de 39 consultas con el proyecto esperado entre los 5 primeros |
 | 8 | Instalación y publicación en el servidor | Pendiente |
 
 ## Paso 2: extracción de texto
@@ -535,13 +547,117 @@ Páginas: 4.143 · Fragmentos: 5.227 · Fichas: 135 · Proyectos: 135 (73 con in
 | 5 | 13/12/2026 21:03 | manual | OK | 9 min 37 s | 0 | 0 | 0 | 3 | 135 | 0 |
 ```
 
+## Paso 7: piloto
+
+Código en `src/Academia.Infrastructure/Busqueda/`. El índice ya tiene los 73 informes reales, así que el piloto se
+hizo sobre todos, no sobre 3 a 5 como decía el plan.
+
+```bat
+Academia.Ingestor.exe --piloto        REM escribe CarpetaDatos\reportes\piloto.md
+consultar-indice.bat "existe alguna investigación sobre turismo rural"
+```
+
+### Búsqueda híbrida (`BuscadorHibrido`)
+
+Es la búsqueda que va a usar el chat en la Fase 2; se construyó acá para poder validar el índice.
+
+1. **Por significado:** el vector de la consulta (BGE-M3, unos 130 ms) contra los fragmentos y las fichas.
+2. **Por palabras:** las palabras de la consulta contra la columna `tsv` (español, sin tildes), combinadas con O. Se
+   sacan las palabras de la forma de preguntar ("existe", "alguna", "investigación", "sobre"...), que están en casi
+   todos los informes y no dicen nada del tema.
+3. **Fusión:** los dos rankings se combinan con *Reciprocal Rank Fusion* (k = 60) y se agrupan por proyecto, con sus
+   3 mejores fragmentos. Cada fragmento trae sección, página y enlace al PDF en esa página (CU-06).
+4. **Umbral:** un proyecto se muestra solo si su similitud llega a `Busqueda:UmbralSimilitud`. Si no queda ninguno,
+   el resultado es "sin evidencia", para que el chat lo diga en vez de forzar una respuesta (CU-01, CU-03).
+5. **Filtros (CU-02):** carrera, año desde/hasta, autor (director o integrantes), tipo de proyecto y "solo con
+   informe final". Se comparan sin tildes ni mayúsculas.
+6. **Relacionados (CU-05):** toma el vector de la ficha del proyecto y busca los más parecidos de otros proyectos.
+
+Solo se consideran documentos `indexado` y proyectos vigentes.
+
+### Criterios de aceptación (todos OK)
+
+| Control | Resultado |
+|---|---|
+| Informes sin indexar (pendientes o con error) | 0 |
+| Total de fragmentos o de páginas que no coincide con lo guardado | 0 |
+| Fragmentos sin página válida | 0 |
+| Fragmentos o fichas sin vector de 1024 dimensiones | 0 |
+| Fragmentos o fichas sin encabezado de metadatos | 0 |
+| Fragmentos repetidos en un documento | 0 |
+| Proyectos sin ficha o con más de una | 0 |
+| Mails en el texto indexado (chunks y páginas) | 0 |
+| Informes cuyo PDF no existe en el sitio (73 enlaces revisados, solo lectura) | 0 |
+| Reprocesar no duplica (`--reindexar` de 5 informes y 135 fichas) | Mismos totales antes y después: 5.227 fragmentos, 135 fichas, 4.143 páginas. Tardó 19 s gracias al caché |
+| Sin secretos en el código | Las contraseñas están en variables de entorno y en `C:\AcademIA\credenciales-dev.json`, fuera del repo. Solo queda una cadena de ejemplo sin uso en `AcademiaDbContextFactory` (sirve para generar migraciones y no se conecta) |
+
+### Consultas de prueba (44)
+
+Están en `src/Academia.Ingestor/piloto/consultas-piloto.json`, con los proyectos que deberían aparecer. Las escribí a
+partir de los títulos y resúmenes, con otras palabras. Conviene sumar consultas reales de los investigadores, porque
+las mías pueden estar sesgadas a favor del sistema. El filtro por autor toma el nombre de la base en el momento, para
+no escribir nombres de personas en el repositorio.
+
+| Caso | Consultas | Proyecto esperado primero | Entre los 5 primeros | MRR |
+|---|---:|---:|---:|---:|
+| CU-01 Buscar por consulta libre | 24 | 22 (92%) | 24 (100%) | 0,96 |
+| CU-02 Filtrar (carrera, año, autor, con informe) | 5 | 4 (80%) | 5 (100%) | 0,90 |
+| CU-03 Preguntas sobre un tema | 5 | 5 (100%) | 5 (100%) | 1,00 |
+| CU-05 Proyectos relacionados | 5 | 4 (80%) | 5 (100%) | 0,90 |
+| **Total** | **39** | **35 (90%)** | **39 (100%)** | **0,95** |
+
+- **Consultas sin respuesta en el repositorio** ("receta de alfajores", "agujeros negros", "soja transgénica",
+  "videojuegos en Unity", "dosis de ibuprofeno"): las 5 responden "sin evidencia".
+- **Filtros:** ningún resultado incumple el filtro pedido (se vuelve a comprobar en C#, aparte del SQL).
+- **Tiempo:** 130 ms por consulta en promedio y 256 ms como máximo, sin contar la carga del modelo (unos 8 s la
+  primera vez).
+
+**Calibración del umbral.** En la primera corrida el umbral era 0,50: la consulta sin respuesta más alta llegó a
+0,500 y el proyecto esperado más bajo a 0,596. Se fijó en **0,55**, en el medio. Con eso, en "diferencias de sueldo
+entre hombres y mujeres" el proyecto de brecha salarial sube del puesto 5 al 2, porque se descartan tres proyectos de
+género que no hablaban de salarios. Para relacionados se usa **0,65**: las fichas comparten el mismo formato
+("Proyecto de investigación... Carrera... Estado...") y eso sube la similitud entre ellas (casi todas pasan 0,60).
+
+Cuando el primer resultado no es el esperado, el que aparece primero suele ser razonable. Por ejemplo, para el
+proyecto de concurrencia en bases de datos orientadas a objetos, el relacionado más cercano es otro de optimización
+de bases de datos, antes que el esperado.
+
+### CU-04 (resumir) y CU-06 a CU-08
+
+- **CU-04:** se guarda el texto completo de cada página. De 73 informes, se detectaron secciones de objetivos en 45
+  (62%), de metodología en 43 (59%) y de resultados o conclusiones en 54 (74%). En los demás, el resumen de la Fase 3
+  tendrá que trabajar sobre el texto completo, sin apoyarse en los títulos.
+- **CU-06:** cada fragmento trae el enlace al PDF del sitio en su página, y los 73 archivos existen.
+- **CU-07 y CU-08:** se cubren con las pruebas automáticas de la corrida (alta, reemplazo, duplicado, baja, PDF sin
+  texto, falla de la base). En el piloto real, además, se vio que al corregirse datos de 8 proyectos en MySQL sus
+  informes se volvieron a indexar solos. No se simularon altas en el sitio real, porque la carpeta `Proyecto UCSE` no
+  se modifica.
+
+### Cambios que salieron del piloto
+
+- **Reindexar cuando cambian los datos del proyecto.** Si en MySQL cambiaba el título, la carrera o el año, el
+  encabezado de los fragmentos quedaba viejo. Ahora el informe se vuelve a indexar; con el caché, si solo cambió el
+  resumen, tarda segundos.
+- **Tildes en minúscula dentro de títulos en mayúscula** ("CREACIóN", "LUDOPATíA"): al reparar la doble codificación,
+  la letra se pasa a mayúscula si está entre mayúsculas. Se actualizaron 20 fichas.
+
+### Limitaciones conocidas
+
+- Algunas secciones tienen ruido de la detección de títulos del Paso 2: rótulos de formularios ("Director:",
+  "Alumnas:") o nombres de personas tomados como título. No afecta la búsqueda, pero sí cómo se muestra la cita.
+- La búsqueda por palabras pierde las palabras guardadas sin eñe ni tildes en MySQL ("ANOS" en vez de "AÑOS"); la
+  búsqueda por significado lo compensa.
+- 44 consultas es una muestra chica. Los umbrales hay que revisarlos con consultas reales en la Fase 2.
+
 ## Pendientes generales
+
 - [x] Push de la rama `fase1/ingesta`.
 - [x] Paso 3: fragmentos por sección y ficha por proyecto.
 - [x] Paso 4: embeddings BGE-M3 en ONNX (CPU). Falta medir en la PC de la demo, si no es esta.
 - [x] Paso 5: indexación transaccional `pendiente` → `indexado`, conectada a la corrida.
 - [x] Carga inicial completa de los 73 informes (2 h 15 min).
 - [x] Paso 6: registro de corridas, logs y reporte final.
-- [ ] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso CU-01 a CU-08.
+- [x] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso.
+- [ ] Sumar al piloto consultas reales de los investigadores (las actuales las escribí a partir de los títulos).
 - [ ] Paso 8: instalación en la PC de la demo (bases como servicio, ingestor programado o en vigilancia).
 - [ ] Decidir si `Context/` (documentos de contexto) se versiona en el repo.

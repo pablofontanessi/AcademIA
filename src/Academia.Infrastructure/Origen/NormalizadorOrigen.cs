@@ -43,7 +43,12 @@ public static partial class NormalizadorOrigen
         return SecuenciaDobleCodificada().Replace(texto, m =>
         {
             var decodificado = Encoding.UTF8.GetString(Windows1252.GetBytes(m.Value));
-            return decodificado.Contains('�') || decodificado.Length != 1 ? m.Value : decodificado;
+            if (decodificado.Contains('�') || decodificado.Length != 1) return m.Value;
+            // El sitio pasa los titulos a mayusculas con una funcion que no conoce las tildes: "CREACIóN" -> "CREACIÓN".
+            var antes = m.Index > 0 ? texto[m.Index - 1] : ' ';
+            var despues = m.Index + m.Length < texto.Length ? texto[m.Index + m.Length] : ' ';
+            var enMayusculas = char.IsUpper(antes) && (char.IsUpper(despues) || !char.IsLetter(despues));
+            return enMayusculas ? decodificado.ToUpperInvariant() : decodificado;
         });
     }
 

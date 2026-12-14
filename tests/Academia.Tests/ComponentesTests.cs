@@ -139,10 +139,12 @@ public class NormalizadorOrigenTests
         Assert.Equal(esperado, NormalizadorOrigen.Linea(entrada));
 
     [Theory]
-    [InlineData("ROLES DE GÃ©NERO Y SU RELACIÃ³N", "ROLES DE GéNERO Y SU RELACIóN")]
-    [InlineData("DESEMPEÃ±O COGNITIVO", "DESEMPEñO COGNITIVO")]
+    [InlineData("ROLES DE GÃ©NERO Y SU RELACIÃ³N", "ROLES DE GÉNERO Y SU RELACIÓN")]
+    [InlineData("DESEMPEÃ±O COGNITIVO", "DESEMPEÑO COGNITIVO")]
     [InlineData("FEDERALISMO FISCAL - Â¿QUE ROL?", "FEDERALISMO FISCAL - ¿QUE ROL?")]
-    [InlineData("LUDOPATÃ­A ONLINE", "LUDOPATíA ONLINE")]
+    [InlineData("LUDOPATÃ­A ONLINE", "LUDOPATÍA ONLINE")]
+    [InlineData("relaciÃ³n entre hÃ¡bitos", "relación entre hábitos")]
+    [InlineData("Una RelaciÃ³n", "Una Relación")]
     [InlineData("el â€œcasoâ€\u009D de estudio", "el “caso” de estudio")]
     [InlineData("Investigación ya bien guardada: CAPÍTULO Ñandú", "Investigación ya bien guardada: CAPÍTULO Ñandú")]
     public void Repara_texto_utf8_guardado_como_latin1(string entrada, string esperado) =>

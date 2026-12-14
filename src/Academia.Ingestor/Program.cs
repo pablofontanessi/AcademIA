@@ -1,5 +1,6 @@
 using Academia.Domain;
 using Academia.Infrastructure;
+using Academia.Infrastructure.Busqueda;
 using Academia.Infrastructure.Persistencia;
 using Academia.Ingestion;
 using Academia.Ingestion.Embeddings;
@@ -21,6 +22,11 @@ using Serilog;
 //                                      (despues de cambiar las reglas de limpieza/fragmentacion o el modelo)
 //   Academia.Ingestor.exe --vigilar    corre cada Ingesta:IntervaloVigilanciaSegundos hasta Ctrl+C
 //   Academia.Ingestor.exe --migrar     crea/actualiza el esquema en PostgreSQL y termina
+//   Academia.Ingestor.exe --consultar --Busqueda:Texto="turismo rural" [--Busqueda:Carrera=..] [--Busqueda:Autor=..]
+//                                      [--Busqueda:AnioDesde=..] [--Busqueda:AnioHasta=..] [--Busqueda:SoloConInforme=true]
+//                                      [--Busqueda:RelacionadosDe=112]   busqueda hibrida sobre el indice (como la usara el chat)
+//   Academia.Ingestor.exe --piloto [--Piloto:Archivo=piloto\consultas-piloto.json]
+//                                      Paso 7: criterios de aceptacion + consultas de prueba de los casos de uso
 //   Academia.Ingestor.exe --reporte [--Reporte:Corridas=20]
 //                                      muestra el estado del indice y las ultimas corridas, y lo guarda en
 //                                      CarpetaDatos\reportes\estado-indice.md (no procesa nada)
@@ -43,7 +49,10 @@ var verificarModelo = args.Contains("--verificar-modelo", StringComparer.Ordinal
 var probarBusqueda = args.Contains("--probar-busqueda", StringComparer.OrdinalIgnoreCase);
 var reindexar = args.Contains("--reindexar", StringComparer.OrdinalIgnoreCase);
 var reporte = args.Contains("--reporte", StringComparer.OrdinalIgnoreCase);
-string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda", "--reindexar", "--reporte"];
+var consultar = args.Contains("--consultar", StringComparer.OrdinalIgnoreCase);
+var piloto = args.Contains("--piloto", StringComparer.OrdinalIgnoreCase);
+string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda",
+    "--reindexar", "--reporte", "--consultar", "--piloto"];
 var argsConfig = args.Where(a => !modos.Contains(a, StringComparer.OrdinalIgnoreCase)).ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -91,6 +100,10 @@ builder.Services.AddSingleton<Func<IGeneradorEmbeddings>>(sp => () => sp.GetRequ
 builder.Services.AddSingleton<Func<CacheEmbeddings>>(sp => () => new CacheEmbeddings(
     sp.GetRequiredService<IOptions<OpcionesIngesta>>().Value.RutaCacheEmbeddings));
 builder.Services.AddScoped<IIndexador, Indexador>();
+// Paso 7: busqueda hibrida y piloto.
+builder.Services.Configure<OpcionesBusqueda>(builder.Configuration.GetSection(OpcionesBusqueda.Seccion));
+builder.Services.AddScoped<BuscadorHibrido>();
+builder.Services.AddScoped<PilotoIndice>();
 
 try
 {
@@ -129,6 +142,39 @@ try
         Console.WriteLine(texto);
         Log.Information("Reporte guardado en {Ruta}", ruta);
         return estado.Cantidad(EstadoDocumento.Error) > 0 ? (int)CodigoSalida.ConErrores : (int)CodigoSalida.Ok;
+    }
+
+    if (consultar)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        var buscador = scope.ServiceProvider.GetRequiredService<BuscadorHibrido>();
+        var cfg = builder.Configuration;
+        var relacionadosDe = cfg.GetValue<int?>("Busqueda:RelacionadosDe");
+        var maximo = cfg.GetValue("Busqueda:Maximo", 5);
+        var resultado = relacionadosDe is { } id
+            ? await buscador.RelacionadosAsync(id, maximo, CancellationToken.None)
+            : await buscador.BuscarAsync(cfg["Busqueda:Texto"] ?? throw new InvalidOperationException("Falta --Busqueda:Texto=\"...\""),
+                new FiltrosBusqueda(cfg["Busqueda:Carrera"], cfg.GetValue<int?>("Busqueda:AnioDesde"), cfg.GetValue<int?>("Busqueda:AnioHasta"),
+                    cfg["Busqueda:Autor"], cfg["Busqueda:TipoProyecto"], cfg.GetValue("Busqueda:SoloConInforme", false)),
+                maximo, CancellationToken.None);
+        MostrarResultado(resultado);
+        return (int)CodigoSalida.Ok;
+    }
+
+    if (piloto)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        var archivo = builder.Configuration["Piloto:Archivo"] ?? Path.Combine(AppContext.BaseDirectory, "piloto", "consultas-piloto.json");
+        var r = await scope.ServiceProvider.GetRequiredService<PilotoIndice>().EjecutarAsync(archivo, CancellationToken.None);
+        var ruta = Path.Combine(opcionesIngesta.CarpetaReportes, "piloto.md");
+        Directory.CreateDirectory(opcionesIngesta.CarpetaReportes);
+        File.WriteAllText(ruta, r.Reporte, new System.Text.UTF8Encoding(true));
+        var positivas = r.Consultas.Where(x => !x.EsNegativa).ToList();
+        Log.Information("Piloto: criterios de aceptacion {Criterios}; consultas con el proyecto esperado entre los 5 primeros: {Ok}/{Total}; " +
+                        "consultas sin respuesta rechazadas: {Neg}/{TotalNeg}. Reporte: {Ruta}",
+            r.CriteriosOk ? "OK" : "CON PROBLEMAS", positivas.Count(x => x.Acierto5), positivas.Count,
+            r.Consultas.Count(x => x.NegativaOk), r.Consultas.Count(x => x.EsNegativa), ruta);
+        return r.CriteriosOk ? (int)CodigoSalida.Ok : (int)CodigoSalida.ConErrores;
     }
 
     if (revisarExtraccion)
@@ -232,6 +278,29 @@ catch (Exception e)
 finally
 {
     await Log.CloseAndFlushAsync();
+}
+
+static void MostrarResultado(ResultadoBusqueda r)
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    if (r.SinEvidencia)
+        Console.WriteLine($"No se encontraron investigaciones sobre ese tema (mejor similitud {r.MejorSimilitud:0.000}). Probar con otras palabras.");
+    var n = 0;
+    foreach (var p in r.Proyectos)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"{++n}. [{p.IdInv}] {p.Titulo}");
+        Console.WriteLine($"   {string.Join(" / ", p.Carreras)} · {p.Anio} · {(p.TieneInforme ? "con informe final" : "sin informe final")} · similitud {p.Similitud:0.000}");
+        foreach (var f in p.Fragmentos)
+        {
+            var donde = f.Tipo == TipoChunk.Ficha ? "Ficha del proyecto" : $"{f.Seccion ?? "Sin sección"} (pág. {f.PaginaInicio})";
+            var texto = f.Texto.ReplaceLineEndings(" ");
+            Console.WriteLine($"   - {donde}: {(texto.Length > 220 ? texto[..220] + "…" : texto)}");
+            if (f.Enlace is not null) Console.WriteLine($"     {f.Enlace}");
+        }
+    }
+    Console.WriteLine();
+    Console.WriteLine($"({r.Duracion.TotalMilliseconds:0} ms)");
 }
 
 // Un scope (y un DbContext) nuevo por corrida, para no acumular entidades en modo vigilancia.

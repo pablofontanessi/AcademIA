@@ -249,10 +249,23 @@ public class IndexacionTests : IDisposable
             new Documento { IdAct = 3, Estado = EstadoDocumento.Pendiente, RutaCopia = "c" },
             new Documento { IdAct = 4, Estado = EstadoDocumento.Error, ErrorIndexacion = true, RutaCopia = "d" },
             new Documento { IdAct = 5, Estado = EstadoDocumento.Duplicado },
+            // El proyecto cambio en MySQL despues de indexar el documento.
+            new Documento
+            {
+                IdAct = 6, Estado = EstadoDocumento.Indexado, ModeloEmbedding = Modelo, RutaCopia = "f",
+                FechaIndexacion = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                Proyecto = new Proyecto { FechaSincronizacion = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc) }
+            },
+            new Documento
+            {
+                IdAct = 7, Estado = EstadoDocumento.Indexado, ModeloEmbedding = Modelo, RutaCopia = "g",
+                FechaIndexacion = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc),
+                Proyecto = new Proyecto { FechaSincronizacion = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc) }
+            },
         };
 
-        Assert.Equal([2, 3], Indexador().Seleccionar(docs, reindexar: false).Select(d => d.IdAct));
-        Assert.Equal([1, 2, 3, 4], Indexador().Seleccionar(docs, reindexar: true).Select(d => d.IdAct));
+        Assert.Equal([2, 3, 6], Indexador().Seleccionar(docs, reindexar: false).Select(d => d.IdAct));
+        Assert.Equal([1, 2, 3, 4, 6, 7], Indexador().Seleccionar(docs, reindexar: true).Select(d => d.IdAct));
     }
 
     /// <summary>Lee la copia como texto: cada linea es una pagina. Dos contenidos especiales simulan un escaneado y un PDF roto.</summary>

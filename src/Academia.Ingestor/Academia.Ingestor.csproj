@@ -25,6 +25,8 @@
     <None Update="ejecutar-ingesta.bat" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vigilar-ingesta.bat" CopyToOutputDirectory="PreserveNewest" />
     <None Update="reporte-ingesta.bat" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="consultar-indice.bat" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="piloto\consultas-piloto.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

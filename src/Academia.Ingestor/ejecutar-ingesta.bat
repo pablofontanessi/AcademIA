@@ -6,7 +6,7 @@ REM   set ConnectionStrings__Indice=Host=localhost;Database=academia;Username=ac
 REM   set ConnectionStrings__Investigaciones=Server=localhost;Database=investiga;User ID=academia_lectura;Password=...
 setlocal
 cd /d "%~dp0"
-Academia.Ingestor.exe %*
+"%~dp0Academia.Ingestor.exe" %*
 set CODIGO=%ERRORLEVEL%
 if %CODIGO%==0 echo Ingesta finalizada correctamente.
 if %CODIGO%==1 echo Ingesta finalizada con errores en algunos archivos. Ver el log en la carpeta de datos.

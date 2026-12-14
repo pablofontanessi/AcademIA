@@ -4,5 +4,5 @@ REM de investigaciones y los ingesta. Pensado para el Programador de tareas de W
 REM ("Al iniciar el sistema"). Ctrl+C para detener si se ejecuta a mano.
 setlocal
 cd /d "%~dp0"
-Academia.Ingestor.exe --vigilar %*
+"%~dp0Academia.Ingestor.exe" --vigilar %*
 exit /b %ERRORLEVEL%

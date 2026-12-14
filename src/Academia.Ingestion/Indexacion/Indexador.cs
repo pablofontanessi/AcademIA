@@ -74,7 +74,10 @@ public sealed class Indexador(
             {
                 EstadoDocumento.Pendiente => true,
                 // Si cambio el modelo, los vectores viejos no son comparables con los de las preguntas: se rehacen.
-                EstadoDocumento.Indexado => reindexar || d.ModeloEmbedding != _modelo,
+                // Si cambiaron los datos del proyecto en MySQL (titulo, carrera, año), el encabezado de cada fragmento
+                // y su vector quedaron viejos (CU-08).
+                EstadoDocumento.Indexado => reindexar || d.ModeloEmbedding != _modelo
+                                            || d.Proyecto?.FechaSincronizacion > d.FechaIndexacion,
                 EstadoDocumento.Error => reindexar && d.ErrorIndexacion,
                 _ => false
             })
