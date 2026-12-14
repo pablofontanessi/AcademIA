@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Academia.Api/Academia.Api.csproj" />
+    <Project Path="src/Academia.Chat/Academia.Chat.csproj" />
     <Project Path="src/Academia.Domain/Academia.Domain.csproj" />
     <Project Path="src/Academia.Infrastructure/Academia.Infrastructure.csproj" />
     <Project Path="src/Academia.Ingestion/Academia.Ingestion.csproj" />

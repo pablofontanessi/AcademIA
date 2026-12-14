@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   1. Bases: PostgreSQL 16 + pgvector y MariaDB con la copia de la base del sitio (instalar-entorno-dev.ps1).
-  2. Modelo BGE-M3 verificado con su hash (descargar-modelo.ps1).
+  2. Modelo BGE-M3 verificado con su hash (descargar-modelo.ps1) y, para el chat (Fase 3), el modelo de lenguaje local:
+     llama.cpp + Qwen3-4B, 2,4 GB (instalar-modelo-local.ps1). -SinModeloLocal lo omite (chat con Claude en la nube).
   3. Ingestor y API de busqueda publicados "self-contained" en <Raiz>\ingestor y <Raiz>\api: no hace falta instalar
      .NET en la PC.
   4. Scripts de arranque y parada en <Raiz>\scripts y configuracion en variables de entorno del usuario.
@@ -26,6 +27,8 @@
 .PARAMETER MySqlDelSitio
   Cadena de conexion al MySQL del sitio (usuario de solo lectura). Si se indica, el ingestor lee esa base y la
   MariaDB propia no se inicia (por ejemplo, cuando WampServer ya usa el puerto 3306).
+.PARAMETER SinModeloLocal
+  No instala ni inicia el modelo de lenguaje local (por ejemplo, si el chat va a usar Claude: Chat:Proveedor = nube).
 .PARAMETER Publicacion
   Carpeta con lo ya publicado en otra PC, para PCs sin el SDK de .NET: subcarpetas ingestor\ y api\
   (dotnet publish src\Academia.Ingestor y src\Academia.Api -c Release -r win-x64 --self-contained).
@@ -46,6 +49,7 @@ param(
     [string]$MySqlDelSitio,
     [string]$Publicacion,
     [string]$CacheEmbeddings,
+    [switch]$SinModeloLocal,
     [switch]$SinTarea,
     [switch]$SinVerificar
 )
@@ -54,6 +58,20 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 function Write-Paso($texto) { Write-Host "`n==> $texto" -ForegroundColor Cyan }
+
+# llama.cpp y ONNX Runtime (ingestor y API) necesitan el runtime de Visual C++ 2015-2022 (msvcp140.dll, vcruntime140.dll...).
+# Una PC recien instalada puede no tenerlo, e instalarlo pide administrador. El paquete de PostgreSQL de conda-forge trae
+# esas DLL (redistribuibles): se copian junto a cada programa ("app-local"), asi no depende del sistema.
+function Copy-RuntimeVC([string[]]$destinos) {
+    $origen = Join-Path $Raiz 'pg\Library\bin'
+    $dlls = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'concrt140.dll'
+    foreach ($d in $destinos | Where-Object { Test-Path $_ }) {
+        foreach ($dll in $dlls) {
+            $archivo = Join-Path $origen $dll
+            if (Test-Path $archivo) { Copy-Item $archivo $d -Force }
+        }
+    }
+}
 function Invoke-Ingestor([string[]]$argumentos, [string]$descripcion) {
     & $exe @argumentos
     if ($LASTEXITCODE -ne 0) { throw "$descripcion fallo (codigo $LASTEXITCODE). Ver $Raiz\datos\logs." }
@@ -82,6 +100,11 @@ Write-Paso 'Bases de datos (PostgreSQL + pgvector y, si no se usa el MySQL del s
 Write-Paso 'Modelo BGE-M3'
 & (Join-Path $entornoDev 'descargar-modelo.ps1') -Carpeta $carpetaModelo
 
+if (-not $SinModeloLocal) {
+    Write-Paso 'Modelo de lenguaje local para el chat (llama.cpp + Qwen3-4B)'
+    & (Join-Path $entornoDev 'instalar-modelo-local.ps1') -Raiz $Raiz
+}
+
 # ---------------------------------------------------------------------------------------------
 Write-Paso "Ingestor y API en $carpetaIngestor y $carpetaApi"
 $detener = Join-Path $carpetaScripts 'detener-academia.ps1'
@@ -106,8 +129,12 @@ foreach ($p in @(@{ Proyecto = 'Academia.Ingestor'; Destino = $carpetaIngestor; 
     Write-Host "$($p.Proyecto) publicado ($([int]((Get-ChildItem $p.Destino -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB)."
 }
 
+Copy-RuntimeVC @($carpetaIngestor, $carpetaApi, (Join-Path $Raiz 'llm\llama.cpp'))
+Write-Host 'Runtime de Visual C++ copiado junto al ingestor, la API y llama.cpp.'
+
 New-Item -ItemType Directory -Force $carpetaScripts | Out-Null
 foreach ($s in (Join-Path $entornoDev 'iniciar-bases.ps1'), (Join-Path $entornoDev 'detener-bases.ps1'),
+               (Join-Path $entornoDev 'iniciar-modelo-local.ps1'),
                (Join-Path $PSScriptRoot 'iniciar-academia.ps1'), (Join-Path $PSScriptRoot 'detener-academia.ps1'),
                (Join-Path $PSScriptRoot 'desinstalar-demo.ps1')) {
     Copy-Item $s $carpetaScripts -Force
@@ -132,6 +159,7 @@ foreach ($n in 'ConnectionStrings__Indice', 'ConnectionStrings__Investigaciones'
 [ordered]@{
     Instalado      = (Get-Date).ToString('s')
     IniciarMariaDb = -not $MySqlDelSitio
+    IniciarModeloLocal = -not $SinModeloLocal
     RaizSitio      = $RaizSitio
     UrlBaseSitio   = $UrlBaseSitio
 } | ConvertTo-Json | Set-Content -Path (Join-Path $Raiz 'academia-demo.json') -Encoding UTF8

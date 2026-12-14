@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\src\Academia.Ingestion\Academia.Ingestion.csproj" />
     <ProjectReference Include="..\..\src\Academia.Infrastructure\Academia.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Academia.Api\Academia.Api.csproj" />
+    <ProjectReference Include="..\..\src\Academia.Chat\Academia.Chat.csproj" />
   </ItemGroup>
 
 </Project>

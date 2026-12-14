@@ -70,8 +70,11 @@ public sealed class ManejadorErrores(IProblemDetailsService problemas, ILogger<M
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext http, Exception e, CancellationToken ct)
     {
+        var modelo = Cadena(e).OfType<Academia.Chat.ModeloNoDisponibleException>().FirstOrDefault();
         var (estado, titulo, detalle) =
-            Cadena(e).Any(x => x is NpgsqlException or TimeoutException)
+            modelo is not null
+                ? (StatusCodes.Status503ServiceUnavailable, "Modelo de lenguaje no disponible", modelo.Message)
+            : Cadena(e).Any(x => x is NpgsqlException or TimeoutException)
                 ? (StatusCodes.Status503ServiceUnavailable, "Índice no disponible", "No se pudo consultar la base del índice (PostgreSQL). Revisar que esté iniciada.")
             : Cadena(e).Any(x => x is FileNotFoundException)
                 ? (StatusCodes.Status503ServiceUnavailable, "Modelo no disponible", "No se encontraron los archivos del modelo de embeddings (Modelo:Carpeta).")

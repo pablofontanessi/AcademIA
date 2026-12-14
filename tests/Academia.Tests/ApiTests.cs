@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Academia.Chat;
 using Academia.Domain;
 using Academia.Infrastructure.Busqueda;
 using Microsoft.AspNetCore.Hosting;
@@ -17,6 +18,8 @@ public class ApiTests : IDisposable
     private readonly string _datos = Path.Combine(Path.GetTempPath(), "academia-tests", Guid.NewGuid().ToString("N"));
     private readonly BuscadorFalso _buscador = new();
     private readonly ConsultasFalsas _consultas = new();
+    private readonly AsistenteTests.ModeloFalso _modelo = new();
+    private Exception? _fallaModelo;
 
     public void Dispose()
     {
@@ -36,6 +39,8 @@ public class ApiTests : IDisposable
                 s.RemoveAll<IConsultasIndice>();
                 s.AddSingleton<IBuscador>(_buscador);
                 s.AddSingleton<IConsultasIndice>(_consultas);
+                s.RemoveAll<IModeloLenguaje>();
+                s.AddSingleton<IModeloLenguaje>(_ => _fallaModelo is null ? _modelo : new ModeloQueFalla(_fallaModelo));
             });
         });
         return fabrica.CreateClient();
@@ -156,6 +161,61 @@ public class ApiTests : IDisposable
         var rutas = r.GetProperty("paths").EnumerateObject().Select(p => p.Name).ToList();
         Assert.Contains("/api/buscar", rutas);
         Assert.Contains("/api/proyectos/{idInv}/relacionados", rutas);
+    }
+
+    [Fact]
+    public async Task Chat_responde_con_las_fuentes_citadas()
+    {
+        _modelo.Respuesta = "Hay un proyecto sobre turismo rural en Ramona [1].";
+
+        var r = await Cliente().PostAsJsonAsync("/api/chat", new { pregunta = "¿Hay algo sobre turismo rural?", filtros = new { carrera = "turismo" } });
+        var json = await r.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal("Hay un proyecto sobre turismo rural en Ramona [1].", json.GetProperty("respuesta").GetString());
+        Assert.True(json.GetProperty("fuentes")[0].GetProperty("citada").GetBoolean());
+        Assert.Equal("turismo", _buscador.UltimosFiltros!.Carrera);
+    }
+
+    [Theory]
+    [InlineData("""{}""", "pregunta")]
+    [InlineData("""{"pregunta":"x","historial":[{"rol":"sistema","texto":"y"}]}""", "historial")]
+    [InlineData("""{"pregunta":"x","filtros":{"anioDesde":2020,"anioHasta":2010}}""", "filtros.anioDesde")]
+    public async Task Chat_valida_el_pedido(string cuerpo, string campo)
+    {
+        var r = await Cliente().PostAsync("/api/chat", new StringContent(cuerpo, System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.True((await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").TryGetProperty(campo, out _));
+    }
+
+    [Fact]
+    public async Task Chat_sin_modelo_da_503_con_la_indicacion()
+    {
+        _fallaModelo = new ModeloNoDisponibleException("No responde el modelo local en http://127.0.0.1:8081/v1. Iniciarlo con iniciar-modelo-local.ps1.");
+
+        var r = await Cliente().PostAsJsonAsync("/api/chat", new { pregunta = "¿Hay algo sobre turismo rural?" });
+        var problema = await r.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode);
+        Assert.Equal("Modelo de lenguaje no disponible", problema.GetProperty("title").GetString());
+        Assert.Contains("iniciar-modelo-local", problema.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Estado_informa_el_proveedor_del_chat()
+    {
+        var r = await Cliente().GetFromJsonAsync<JsonElement>("/api/estado");
+
+        Assert.Equal("local", r.GetProperty("chat").GetProperty("proveedor").GetString());
+    }
+
+    private sealed class ModeloQueFalla(Exception e) : IModeloLenguaje
+    {
+        public string Proveedor => "local";
+        public string Modelo => "falla";
+        public Task<RespuestaModelo> GenerarAsync(string sistema, IReadOnlyList<MensajeChat> mensajes, int maxTokens, CancellationToken ct) =>
+            throw e;
     }
 
     private static HttpRequestMessage Pedido(string url, string clave)

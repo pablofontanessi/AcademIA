@@ -4,8 +4,16 @@ Módulo RAG del *Ecosistema Inteligente UCSE DAR*: permite preguntar en lenguaje
 investigaciones del área (por ejemplo, "¿existe alguna investigación sobre X?") y responder con el
 proyecto, un fragmento y el enlace al PDF en la página exacta.
 
-Este repositorio contiene la **Fase 1: ingesta y pre-indexación** y la **Fase 2: API de búsqueda**
-(ver [Fase 2](#fase-2-api-de-búsqueda)). El sitio PHP existente (`Proyecto UCSE/`) es solo de referencia y
+Este repositorio contiene la **Fase 1: ingesta y pre-indexación**, la **Fase 2: API de búsqueda**
+(ver [Fase 2](#fase-2-api-de-búsqueda)) y la **Fase 3: chat** con modelo local o en la nube (ver
+[Fase 3](#fase-3-chat-modelo-local-o-en-la-nube)).
+
+**Documentación aparte:**
+- [docs/INSTALACION-PC-NUEVA.md](docs/INSTALACION-PC-NUEVA.md): paso a paso para dejar todo funcionando en una PC nueva,
+  con verificación y problemas frecuentes.
+- [docs/DEPENDENCIAS.md](docs/DEPENDENCIAS.md): programas, modelos, paquetes NuGet, licencias, puertos y variables.
+- [docs/INTEGRACION-CHAT-PHP.md](docs/INTEGRACION-CHAT-PHP.md): lo que falta para usar el chat desde el sitio PHP con
+  el modelo local. El sitio PHP existente (`Proyecto UCSE/`) es solo de referencia y
 **no se modifica**.
 
 ## Cómo encaja con el sistema de investigaciones
@@ -103,10 +111,14 @@ src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración)
                              Busqueda/ con la búsqueda híbrida y el piloto del Paso 7
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 src/Academia.Api             Fase 2: API de búsqueda (ASP.NET Core), solo lectura sobre el índice
+src/Academia.Chat            Fase 3: chat (flujo RAG) con modelo local (llama.cpp) o Claude (SDK de Anthropic)
 tests/Academia.Tests         Pruebas (xUnit)
 db/esquema-inicial.sql       Script SQL idempotente generado desde las migraciones
 herramientas/entorno-dev     Instalación portable de las bases y descarga del modelo
-herramientas/demo            Instalación en la PC de la demo: ingestor publicado, tarea programada, detener, desinstalar
+herramientas/demo            Instalación en la PC de la demo: ingestor publicado, tarea programada, detener, desinstalar,
+                             y preparar-kit.ps1 (kit para instalar en otra PC sin .NET ni descargas grandes)
+docs/                        Instalación en una PC nueva, dependencias e integración con el sitio PHP
+herramientas/pruebas         probar-chat.ps1: las mismas consultas al chat, para comparar modelos
 ```
 
 ## Requisitos
@@ -690,6 +702,15 @@ vuelve a iniciar la tarea. Lo ya instalado (bases, modelo) se saltea.
 | `-CacheEmbeddings` | `cache-bge-m3.bin` de otra PC: la carga inicial pasa de unas 2 horas a minutos, porque no recalcula vectores. |
 | `-SinTarea`, `-SinVerificar` | Para no registrar la tarea o no verificar el modelo. |
 
+**Runtime de Visual C++:** llama.cpp y ONNX Runtime lo necesitan, y una PC recién instalada puede no tenerlo (instalarlo
+pide administrador). El instalador copia esas DLL, que vienen en el paquete de PostgreSQL de conda-forge, junto a
+cada programa.
+
+**Kit para otra PC:** `herramientas\demo\preparar-kit.ps1 -Destino E:\kit` arma en esta PC un kit de 6,6 GB con el
+ingestor y la API ya publicados, los modelos, el caché de vectores y una copia del repositorio con `Proyecto UCSE`.
+En la PC nueva no hace falta .NET, las descargas bajan a ~400 MB y la primera indexación tarda minutos. Paso a paso
+completo: [docs/INSTALACION-PC-NUEVA.md](docs/INSTALACION-PC-NUEVA.md).
+
 **Otros scripts** (quedan copiados en `C:\AcademIA\scripts`):
 - `detener-academia.ps1`: detiene la tarea, el ingestor y las bases. `-DejarBases` detiene solo el ingestor.
   Cortar una indexación a la mitad es seguro.
@@ -890,6 +911,126 @@ No está en el alcance actual, pero la API ya lo contempla. Hay dos formas:
   en una PC de 16 GB alcanza.
 - **Secciones:** el detalle de un proyecto lista hasta 80 por informe, con el mismo ruido de títulos del Paso 2.
 
+## Fase 3: chat (modelo local o en la nube)
+
+Código en `src/Academia.Chat`. El chat se usa por la API: `POST /api/chat` y `POST /api/proyectos/{id}/resumen`.
+El modelo de lenguaje se elige por configuración: `Chat:Proveedor` = `local` o `nube`. Cambiarlo es solo configuración y
+reiniciar la API. Las instrucciones y el flujo son los mismos en los dos casos, así que las respuestas se pueden
+comparar con las mismas preguntas.
+
+### Cómo responde
+
+Es un flujo fijo de recuperación y generación (RAG), no un agente que decide solo qué hacer. Así funciona igual con un
+modelo local chico y con uno en la nube, y cada respuesta usa **una sola llamada al modelo**:
+
+1. **Busca** con la búsqueda híbrida de la Fase 2, con los filtros que mande el pedido (CU-02). En una pregunta de
+   seguimiento ("¿y qué metodología usó ese proyecto?") suma la pregunta anterior a la búsqueda.
+2. **Sin evidencia:** si ningún proyecto supera el umbral, responde un mensaje fijo ("No encontré investigaciones sobre
+   ese tema…") **sin llamar al modelo** (CU-01, CU-03). Así no puede inventar una respuesta.
+3. **Con evidencia:** le pasa al modelo hasta 5 fragmentos numerados: el mejor de cada proyecto y, si sobra lugar, el
+   segundo. Cada fragmento lleva su encabezado: proyecto, año, carrera, si tiene informe final, sección y página.
+4. Las instrucciones le piden **usar solo esas fuentes, no inventar y citar [n]** después de cada dato.
+5. Devuelve la respuesta con las fuentes (proyecto, sección, página y enlace al PDF en esa página) y marca cuáles citó.
+   Si el modelo cita un número que no existe (por ejemplo [7] con 5 fuentes), esa cita se quita.
+
+**Resumen (CU-04):** toma del informe final una página de cada parte detectada en el Paso 2 (resumen, objetivos,
+metodología, resultados, conclusiones) y le pide al modelo un resumen con esos cuatro títulos, de hasta 250 palabras. Si
+el proyecto no tiene informe, resume el resumen de la ficha y lo aclara.
+
+### Endpoints
+
+| Método y ruta | Cuerpo | Devuelve |
+|---|---|---|
+| `POST /api/chat` | `{ "pregunta": "...", "historial": [{ "rol": "usuario"\|"asistente", "texto": "..." }], "filtros": { "carrera", "anioDesde", "anioHasta", "autor", "tipo", "soloConInforme" } }` (historial y filtros opcionales) | `respuesta`, `sinEvidencia`, `fuentes` (número, proyecto, sección, página, enlace, `citada`), `consultaBusqueda`, proveedor, modelo, tokens y tiempos |
+| `POST /api/proyectos/{idInv}/resumen` | — | `resumen`, `basadoEn` (informe final o ficha), `paginas` usadas con su enlace, proveedor, modelo, tokens y tiempo |
+
+`/api/estado` informa además el proveedor y el modelo del chat. Si el modelo no responde, la API devuelve **503** con la
+indicación (por ejemplo, cómo iniciar el modelo local).
+
+### Modelo local
+
+- **Motor:** [llama.cpp](https://github.com/ggml-org/llama.cpp) (`llama-server`, licencia MIT), compilación para CPU de
+  Windows. Portable, sin administrador. Solo escucha en `127.0.0.1:8081` y expone una API compatible con OpenAI.
+- **Modelo:** Qwen3-4B (Alibaba, licencia Apache 2.0), cuantizado Q4_K_M (2,4 GB), del repositorio oficial
+  `Qwen/Qwen3-4B-GGUF`. Se usa sin la fase de "pensar": en CPU triplica el tiempo y aporta poco para responder sobre
+  fuentes.
+- **Instalación:** `herramientas\entorno-dev\instalar-modelo-local.ps1` descarga los dos y verifica el SHA-256 que
+  publica cada origen. `iniciar-modelo-local.ps1` lo inicia; la tarea de la demo lo inicia sola.
+- **Otro modelo:** cualquier GGUF compatible con llama.cpp (por ejemplo Ministral 3 3B o Granite 4.2 3B, también Apache
+  2.0): `instalar-modelo-local.ps1 -Repositorio ... -Archivo ...` e `iniciar-modelo-local.ps1 -Archivo ...`. También
+  sirve cualquier servidor compatible con OpenAI (Ollama, LM Studio) cambiando `Chat:Local:Url`.
+- **Memoria:** unos 5 GB mientras está iniciado (modelo y contexto de 8.192 tokens).
+
+### Modelo en la nube (Claude)
+
+- `Chat:Proveedor` = `nube`, con la clave en la variable de entorno `ANTHROPIC_API_KEY` (nunca en el archivo).
+- `Chat:Nube:Modelo`: `claude-opus-5-5` (por defecto, el de mejor calidad), `claude-sonnet-5-5` o `claude-haiku-5-5` (el
+  más económico). `Chat:Nube:Esfuerzo`: `low` (por defecto; alcanza para responder sobre fuentes), `medium` o `high`.
+- Usa el SDK oficial de Anthropic para .NET. En Opus y Sonnet activa el *fallback* del servidor: si el modelo rechaza
+  un pedido por sus filtros de seguridad, Anthropic lo reintenta con el modelo recomendado en la misma llamada.
+- **Todavía no se probó:** hace falta comprar créditos de API (mínimo US$5; el plan Pro de Claude no incluye API).
+  Compila y tiene las mismas pruebas de flujo que el local, con un modelo falso.
+- Qué viaja a la nube: la pregunta, el historial y los fragmentos elegidos (con los datos personales ya enmascarados
+  en el Paso 2). No se envía el PDF ni la base.
+
+### Configuración (`src/Academia.Api/appsettings.json`, sección `Chat`)
+
+| Clave | Descripción |
+|---|---|
+| `Proveedor` | `local` o `nube` |
+| `MaxFragmentos` / `MaxCaracteresPorFragmento` | Fuentes que recibe el modelo (5) y su largo (1.500 caracteres). Menos = más rápido en local |
+| `MaxTokensRespuesta` | Largo máximo de la respuesta (700) |
+| `MaxHistorial` | Mensajes anteriores que se usan en un seguimiento (4) |
+| `MaxCaracteresResumen` | Texto del informe que se usa para resumir (9.000) |
+| `Local:Url`, `Local:Modelo`, `Local:Temperatura`, `Local:TimeoutSegundos`, `Local:DesactivarPensamiento` | Servidor local |
+| `Nube:Modelo`, `Nube:Esfuerzo`, `Nube:TimeoutSegundos` | Claude |
+
+### Probar y comparar
+
+`herramientas\pruebas\probar-chat.ps1` hace las mismas 10 consultas (CU-01, CU-02, CU-03, un seguimiento, dos sin
+respuesta y un resumen) y guarda las respuestas, las fuentes, los tiempos y los tokens en
+`CarpetaDatos\reportes\prueba-chat-<proveedor>-<fecha>.md`. Para comparar con la nube: cambiar `Chat:Proveedor`,
+reiniciar la API y volver a correrlo.
+
+### Resultados con el modelo local (Qwen3-4B en esta PC: i5 de 4 núcleos, 16 GB, sin placa de video)
+
+Velocidad medida directamente en `llama-server`: lee unos 39 tokens por segundo y escribe unos 11.
+
+| Caso | Tiempo | Tokens (entrada + salida) |
+|---|---:|---:|
+| CU-01 turismo rural | 160 s | 2.499 + 221 |
+| CU-01 ludopatía en adolescentes | 102 s | 1.643 + 236 |
+| CU-01 diferencia de sueldos | 31 s | 737 + 148 |
+| CU-03 vulnerabilidades de Windows | 93 s | 2.184 + 165 |
+| CU-03 aislamiento y comercios | 86 s | (similar) |
+| CU-02 violencia, filtro Psicología | 106 a 129 s | 2.008 + 277 |
+| Seguimiento ("¿y qué metodología usó el de Ramona?") | 118 s | 2.476 + 218 |
+| Dos preguntas sin respuesta (ibuprofeno, alfajores) | 0,2 a 0,4 s | sin llamar al modelo |
+| CU-04 resumen del proyecto 131 | 69 s | 920 + 318 |
+
+**Calidad:** las respuestas están en castellano, nombran los proyectos correctos y las citas [n] apuntan al proyecto y
+la página que corresponden. El seguimiento entendió que "el de Ramona" era el proyecto 112 y respondió su metodología.
+Los resúmenes respetan los cuatro títulos y dicen "No figura en el texto disponible" cuando falta una parte.
+
+Problemas que aparecieron en las pruebas y se corrigieron:
+- **El modelo expandió mal la sigla:** escribió "Universidad de Cuyo". Ahora las instrucciones dan el nombre completo
+  de la UCSE y piden no completar la sigla.
+- **Nombraba dos veces el mismo proyecto** cuando dos fuentes eran fragmentos suyos. Las fuentes ahora van agrupadas
+  bajo un único encabezado por proyecto.
+- **El script de prueba mandaba las preguntas mal codificadas:** Windows PowerShell 5.1 lee como ANSI un `.ps1` UTF-8
+  sin firma. Se guardó con BOM.
+
+Lo que queda, propio de un modelo de 4B: a veces no da el año y la carrera de cada proyecto, a veces agrega un dato de
+la ficha (por ejemplo, el director) sin citarlo, y hay algún error de concordancia. Algunas fuentes repiten casi el
+mismo texto por el solapamiento entre fragmentos consecutivos.
+
+**Memoria con todo corriendo:** modelo local 5,3 GB, API 1,4 GB, ingestor 0,2 GB, más PostgreSQL y MariaDB. Entra en
+16 GB, pero conviene no abrir mucho más en la PC de la demo.
+
+**Para que sea más rápido en local:** bajar `Chat:MaxFragmentos` a 3 o 4 y `MaxCaracteresPorFragmento` a 1.200 (menos
+para leer), o usar un modelo de 3B. Una placa de video dedicada lo llevaría a pocos segundos. Con Claude en la nube
+también serían segundos.
+
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
@@ -904,5 +1045,9 @@ No está en el alcance actual, pero la API ya lo contempla. Hay dos formas:
 - [ ] Probar la instalación en la PC definitiva de la demo y un reinicio real.
 - [ ] Prueba con el sitio PHP de UCSE en WampServer (carga real de un informe final desde la administración).
 - [x] Fase 2: API de búsqueda (búsqueda, proyecto, relacionados, contexto, páginas, filtros), integrada a la instalación.
-- [ ] Fase 3: chat como agente sobre la API. Antes, decidir si el texto puede ir a un modelo en la nube o tiene que ser local.
+- [x] Fase 3: chat con modelo configurable (local o nube), probado en local con Qwen3-4B.
+- [ ] Fase 3: probar con Claude (`Chat:Proveedor = nube`, requiere créditos de API) y comparar con `probar-chat.ps1`.
+- [ ] Fase 3: decidir el modelo definitivo (calidad, tiempo de respuesta, costo y privacidad).
+- [ ] Integrar el chat al sitio PHP: ver [docs/INTEGRACION-CHAT-PHP.md](docs/INTEGRACION-CHAT-PHP.md) (~3 a 5 días).
+- [ ] Probar la instalación con el kit en una PC limpia (docs/INSTALACION-PC-NUEVA.md).
 - [ ] Decidir si `Context/` (documentos de contexto) se versiona en el repo.

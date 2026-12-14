@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Academia.Chat;
 using Academia.Infrastructure.Busqueda;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Options;
@@ -27,7 +28,16 @@ public sealed record RespuestaRelacionados(
     IReadOnlyList<ProyectoEncontrado> Proyectos);
 
 /// <summary>Respuesta de /api/estado.</summary>
-public sealed record RespuestaEstado(string Version, bool ModeloCargado, string? ErrorModelo, EstadoServicio Indice);
+/// <param name="Chat">Proveedor y modelo de lenguaje del chat (Fase 3).</param>
+public sealed record RespuestaEstado(string Version, bool ModeloCargado, string? ErrorModelo, EstadoServicio Indice, EstadoChat Chat);
+
+public sealed record EstadoChat(string Proveedor, string Modelo);
+
+/// <summary>Cuerpo de POST /api/chat.</summary>
+/// <param name="Historial">Mensajes anteriores de la conversacion (rol "usuario" o "asistente"), para preguntas de seguimiento.</param>
+public sealed record PedidoChat(string? Pregunta, IReadOnlyList<MensajeChat>? Historial, FiltrosPedido? Filtros);
+
+public sealed record FiltrosPedido(string? Carrera, int? AnioDesde, int? AnioHasta, string? Autor, string? Tipo, bool? SoloConInforme);
 
 /// <summary>
 /// Endpoints de la API de busqueda (Fase 2). Solo lectura. Los consume el chat (Fase 3) y, mas adelante, el sitio PHP.
@@ -36,6 +46,8 @@ public static class Rutas
 {
     public const int MaximoResultados = 20;
     public const int LargoMaximoConsulta = 500;
+    public const int LargoMaximoPregunta = 1000;
+    public const int MaximoHistorial = 20;
 
     public const string SinEvidencia =
         "No se encontraron investigaciones sobre ese tema en el repositorio. Probar con otras palabras o con menos filtros.";
@@ -64,10 +76,42 @@ public static class Rutas
             .WithSummary("Texto de un rango de páginas de un informe (hasta 30), para resumirlo (CU-04).");
         protegida.MapGet("/filtros", FiltrosAsync)
             .WithSummary("Valores disponibles para filtrar: carreras, tipos de proyecto y años (CU-02).");
+
+        // Fase 3: chat con un modelo de lenguaje (local o en la nube, segun Chat:Proveedor).
+        protegida.MapPost("/chat", ChatAsync)
+            .WithSummary("Responde una pregunta sobre las investigaciones, citando las fuentes (CU-01, CU-02, CU-03).");
+        protegida.MapPost("/proyectos/{idInv:int}/resumen", ResumenAsync)
+            .WithSummary("Resume un proyecto a partir de su informe final: objetivo, metodología, resultados y conclusiones (CU-04).");
     }
 
-    private static async Task<RespuestaEstado> EstadoAsync(IConsultasIndice consultas, EstadoModelo modelo, CancellationToken ct) =>
-        new(typeof(Rutas).Assembly.GetName().Version?.ToString(3) ?? "", modelo.Cargado, modelo.Error, await consultas.EstadoAsync(ct));
+    private static async Task<RespuestaEstado> EstadoAsync(IConsultasIndice consultas, EstadoModelo modelo, IModeloLenguaje lenguaje,
+        CancellationToken ct) =>
+        new(typeof(Rutas).Assembly.GetName().Version?.ToString(3) ?? "", modelo.Cargado, modelo.Error, await consultas.EstadoAsync(ct),
+            new EstadoChat(lenguaje.Proveedor, lenguaje.Modelo));
+
+    private static async Task<Results<Ok<RespuestaChat>, ValidationProblem>> ChatAsync(
+        PedidoChat pedido, AsistenteInvestigaciones asistente, CancellationToken ct)
+    {
+        var errores = new Dictionary<string, string[]>();
+        if (string.IsNullOrWhiteSpace(pedido.Pregunta)) errores["pregunta"] = ["Falta la pregunta."];
+        else if (pedido.Pregunta.Length > LargoMaximoPregunta) errores["pregunta"] = [$"La pregunta no puede superar {LargoMaximoPregunta} caracteres."];
+        if (pedido.Historial is { Count: > MaximoHistorial }) errores["historial"] = [$"Se aceptan hasta {MaximoHistorial} mensajes anteriores."];
+        if (pedido.Historial?.Any(m => m.Rol is not (MensajeChat.Usuario or MensajeChat.Asistente)) == true)
+            errores["historial"] = ["El rol de cada mensaje tiene que ser \"usuario\" o \"asistente\"."];
+        var f = pedido.Filtros;
+        if (f?.AnioDesde > f?.AnioHasta) errores["filtros.anioDesde"] = ["anioDesde no puede ser mayor que anioHasta."];
+        if (errores.Count > 0) return TypedResults.ValidationProblem(errores);
+
+        var filtros = f is null ? null
+            : new FiltrosBusqueda(Vacio(f.Carrera), f.AnioDesde, f.AnioHasta, Vacio(f.Autor), Vacio(f.Tipo), f.SoloConInforme ?? false);
+        return TypedResults.Ok(await asistente.PreguntarAsync(pedido.Pregunta!, pedido.Historial, filtros, ct));
+    }
+
+    private static async Task<Results<Ok<ResumenProyecto>, ProblemHttpResult>> ResumenAsync(
+        int idInv, AsistenteInvestigaciones asistente, CancellationToken ct) =>
+        await asistente.ResumirAsync(idInv, ct) is { } r
+            ? TypedResults.Ok(r)
+            : NoEncontrado($"No existe el proyecto {idInv}.");
 
     private static async Task<Results<Ok<RespuestaBusqueda>, ValidationProblem>> BuscarAsync(
         IBuscador buscador, CancellationToken ct,

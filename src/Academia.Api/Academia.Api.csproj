@@ -9,6 +9,7 @@
     <ProjectReference Include="..\Academia.Domain\Academia.Domain.csproj" />
     <ProjectReference Include="..\Academia.Ingestion\Academia.Ingestion.csproj" />
     <ProjectReference Include="..\Academia.Infrastructure\Academia.Infrastructure.csproj" />
+    <ProjectReference Include="..\Academia.Chat\Academia.Chat.csproj" />
   </ItemGroup>
 
   <ItemGroup>

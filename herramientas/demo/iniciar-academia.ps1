@@ -3,9 +3,10 @@
   Arranque de AcademIA en la PC de la demo. Lo ejecuta la tarea programada "AcademIA" al iniciar sesion
   (instalar-demo.ps1), sin ventana:
     1. Inicia PostgreSQL y, si corresponde, MariaDB (iniciar-bases.ps1).
-    2. Inicia la API de busqueda (Fase 2) en http://localhost:5080, sin ventana, si no esta corriendo. Tambien se
+    2. Inicia el modelo de lenguaje local del chat (llama-server, http://127.0.0.1:8081), si se instalo.
+    3. Inicia la API de busqueda (Fase 2) en http://localhost:5080, sin ventana, si no esta corriendo. Tambien se
        revisa cada vez que se reinicia el ingestor.
-    3. Deja el ingestor en modo vigilancia: cada 2 minutos consulta el sistema de investigaciones e indexa los
+    4. Deja el ingestor en modo vigilancia: cada 2 minutos consulta el sistema de investigaciones e indexa los
        informes finales nuevos. Si el ingestor se cae, lo vuelve a iniciar.
   Registro en <Raiz>\logs\academia-inicio.log.
 #>
@@ -48,6 +49,16 @@ for ($intento = 1; $intento -le 5; $intento++) {
         Write-Registro "No se pudieron iniciar las bases (intento $intento): $($_.Exception.Message)"
         if ($intento -eq 5) { throw }
         Start-Sleep -Seconds 30
+    }
+}
+
+# El chat sin modelo local responde 503 en /api/chat, pero la busqueda y el ingestor siguen: un error aca no frena.
+if ($config.IniciarModeloLocal) {
+    try {
+        & (Join-Path $Raiz 'scripts\iniciar-modelo-local.ps1') -Raiz $Raiz *>> $log
+        Write-Registro 'Modelo de lenguaje local iniciado (http://127.0.0.1:8081).'
+    } catch {
+        Write-Registro "No se pudo iniciar el modelo de lenguaje local: $($_.Exception.Message)"
     }
 }
 

@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 using Academia.Api;
+using Academia.Chat;
 using Academia.Infrastructure;
 using Serilog;
 
@@ -22,6 +23,7 @@ builder.Services.Configure<OpcionesApi>(builder.Configuration.GetSection(Opcione
 builder.Services.AgregarIndice(builder.Configuration);
 builder.Services.AgregarModeloEmbeddings(builder.Configuration);
 builder.Services.AgregarBusqueda(builder.Configuration);
+builder.Services.AgregarChat(builder.Configuration);
 builder.Services.AddSingleton<EstadoModelo>();
 builder.Services.AddHostedService<PrecargaModelo>();
 

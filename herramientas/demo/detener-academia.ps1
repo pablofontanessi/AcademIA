@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Detiene AcademIA en la PC de la demo: la tarea programada, el ingestor, la API y las bases.
+  Detiene AcademIA en la PC de la demo: la tarea programada, el ingestor, la API, el modelo local y las bases.
   Cortar el ingestor a mitad de una indexacion es seguro: cada documento se guarda en una transaccion y los
   vectores ya calculados quedan en el cache; la proxima corrida retoma donde quedo.
-  -DejarBases: detiene solo el ingestor y la API.
+  -DejarBases: detiene solo el ingestor, la API y el modelo local.
 #>
 param([string]$Raiz = 'C:\AcademIA', [switch]$DejarBases)
 $ErrorActionPreference = 'Continue'
@@ -15,7 +15,8 @@ if ($tarea -and $tarea.State -eq 'Running') {
 }
 
 foreach ($programa in @(@{ Nombre = 'Academia.Ingestor'; Ruta = 'ingestor\Academia.Ingestor.exe'; Texto = 'Ingestor' },
-                        @{ Nombre = 'Academia.Api'; Ruta = 'api\Academia.Api.exe'; Texto = 'API' })) {
+                        @{ Nombre = 'Academia.Api'; Ruta = 'api\Academia.Api.exe'; Texto = 'API' },
+                        @{ Nombre = 'llama-server'; Ruta = 'llm\llama.cpp\llama-server.exe'; Texto = 'Modelo local' })) {
     $ruta = Join-Path $Raiz $programa.Ruta
     foreach ($p in Get-Process -Name $programa.Nombre -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $ruta }) {
         Stop-Process -Id $p.Id -Force
