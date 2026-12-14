@@ -1,5 +1,6 @@
 using Academia.Domain;
 using Academia.Ingestion;
+using Academia.Ingestion.Reportes;
 using Microsoft.EntityFrameworkCore;
 
 namespace Academia.Infrastructure.Persistencia;
@@ -137,6 +138,39 @@ public sealed class EfRepositorioIndice(AcademiaDbContext db) : IRepositorioIndi
         {
             Soltar(fichas);
         }
+    }
+
+    public async Task<EstadoIndice> ObtenerEstadoAsync(int ultimasCorridas, CancellationToken ct)
+    {
+        var porEstado = await db.Documentos.AsNoTracking()
+            .GroupBy(d => d.Estado)
+            .Select(g => new { Estado = g.Key, Cantidad = g.Count() })
+            .ToDictionaryAsync(x => x.Estado, x => x.Cantidad, ct);
+        var porTipo = await db.Chunks.AsNoTracking()
+            .GroupBy(c => c.Tipo)
+            .Select(g => new { Tipo = g.Key, Cantidad = g.Count() })
+            .ToDictionaryAsync(x => x.Tipo, x => x.Cantidad, ct);
+
+        var revisar = await db.Documentos.AsNoTracking()
+            .Where(d => d.Estado == EstadoDocumento.Error || d.Estado == EstadoDocumento.Pendiente)
+            .OrderBy(d => d.IdAct)
+            .Select(d => new DocumentoParaRevisar(d.IdAct, d.IdInv, d.Proyecto!.Titulo, d.NombreArchivo, d.Estado, d.Motivo, d.FechaActualizacion))
+            .ToListAsync(ct);
+
+        var corridas = ultimasCorridas <= 0
+            ? []
+            : await db.Corridas.AsNoTracking().OrderByDescending(c => c.CorridaId).Take(ultimasCorridas).ToListAsync(ct);
+
+        return new EstadoIndice(
+            porEstado,
+            Paginas: await db.Paginas.CountAsync(ct),
+            Fragmentos: porTipo.GetValueOrDefault(TipoChunk.Fragmento),
+            Fichas: porTipo.GetValueOrDefault(TipoChunk.Ficha),
+            ChunksSinVector: await db.Chunks.CountAsync(c => c.Embedding == null, ct),
+            ProyectosVigentes: await db.Proyectos.CountAsync(p => p.Vigente, ct),
+            ProyectosConInforme: await db.Documentos.Where(d => d.Estado != EstadoDocumento.Baja).Select(d => d.IdInv).Distinct().CountAsync(ct),
+            revisar,
+            corridas);
     }
 
     private void Soltar<T>(IEnumerable<T> entidades) where T : class

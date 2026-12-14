@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -24,6 +24,7 @@
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="ejecutar-ingesta.bat" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vigilar-ingesta.bat" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="reporte-ingesta.bat" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

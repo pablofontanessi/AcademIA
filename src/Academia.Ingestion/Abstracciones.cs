@@ -1,4 +1,5 @@
 using Academia.Domain;
+using Academia.Ingestion.Reportes;
 
 namespace Academia.Ingestion;
 
@@ -46,6 +47,9 @@ public interface IRepositorioIndice
 
     /// <summary>En una transaccion: reemplaza las fichas de los proyectos de <paramref name="fichas"/> y borra las de <paramref name="borrarIdInv"/>.</summary>
     Task GuardarFichasAsync(IReadOnlyList<Chunk> fichas, IReadOnlyCollection<int> borrarIdInv, CancellationToken ct);
+
+    /// <summary>Paso 6: foto del indice para los reportes, con las ultimas <paramref name="ultimasCorridas"/> corridas.</summary>
+    Task<EstadoIndice> ObtenerEstadoAsync(int ultimasCorridas, CancellationToken ct);
 }
 
 /// <summary>Ficha de proyecto tal como esta en el indice.</summary>

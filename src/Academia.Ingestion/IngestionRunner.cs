@@ -1,4 +1,5 @@
 using Academia.Domain;
+using Academia.Ingestion.Reportes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -26,6 +27,7 @@ public sealed record ResultadoEjecucion(CodigoSalida Codigo, Corrida? Corrida);
 /// copia el PDF a la carpeta interna y deja el documento en estado Pendiente para los pasos 2 a 5.</item>
 /// <item>Paso 5 (si hay <see cref="IIndexador"/>): actualiza las fichas e indexa los documentos pendientes.</item>
 /// <item>Registra la corrida y el resultado de cada archivo con novedades.</item>
+/// <item>Paso 6: escribe el reporte de la corrida en CarpetaDatos\reportes (corridas manuales o con novedades).</item>
 /// </list>
 /// El sitio PHP no se modifica: los PDF originales quedan donde los usa el visor.
 /// </summary>
@@ -75,6 +77,8 @@ public sealed class IngestionRunner(
         corrida.Fin = Ahora();
         await GuardarCorridaAsync(corrida);
         Resumir(corrida);
+        if (corrida.Modo == ModoCorrida.Manual || corrida.TieneNovedades)
+            await EscribirReporteAsync(corrida);
 
         var codigo = corrida.Estado switch
         {
@@ -422,6 +426,32 @@ public sealed class IngestionRunner(
         catch (Exception e)
         {
             log.LogError(e, "No se pudo registrar la corrida en la base.");
+        }
+    }
+
+    /// <summary>El reporte es informativo: si falla (base caida, disco lleno) se avisa en el log y la corrida no cambia de estado.</summary>
+    private async Task EscribirReporteAsync(Corrida corrida)
+    {
+        try
+        {
+            EstadoIndice? indice = null;
+            try
+            {
+                indice = await repositorio.ObtenerEstadoAsync(0, CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                log.LogWarning("El reporte sale sin el estado del indice: {Mensaje}", e.Message);
+            }
+
+            var zona = reloj.LocalTimeZone;
+            var inicioLocal = TimeZoneInfo.ConvertTimeFromUtc(corrida.Inicio, zona);
+            var ruta = new EscritorReportes(_op.CarpetaReportes).EscribirCorrida(inicioLocal, Reporte.DeCorrida(corrida, indice, zona));
+            log.LogInformation("Reporte: {Ruta}", ruta);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "No se pudo escribir el reporte de la corrida.");
         }
     }
 

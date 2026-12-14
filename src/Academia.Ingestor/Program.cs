@@ -6,6 +6,7 @@ using Academia.Ingestion.Embeddings;
 using Academia.Ingestion.Extraccion;
 using Academia.Ingestion.Fragmentacion;
 using Academia.Ingestion.Indexacion;
+using Academia.Ingestion.Reportes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,9 @@ using Serilog;
 //                                      (despues de cambiar las reglas de limpieza/fragmentacion o el modelo)
 //   Academia.Ingestor.exe --vigilar    corre cada Ingesta:IntervaloVigilanciaSegundos hasta Ctrl+C
 //   Academia.Ingestor.exe --migrar     crea/actualiza el esquema en PostgreSQL y termina
+//   Academia.Ingestor.exe --reporte [--Reporte:Corridas=20]
+//                                      muestra el estado del indice y las ultimas corridas, y lo guarda en
+//                                      CarpetaDatos\reportes\estado-indice.md (no procesa nada)
 //   Academia.Ingestor.exe --revisar-extraccion [--Revision:Filtro=texto]
 //                                      extrae las copias de los PDF a CarpetaDatos\revision (.txt + resumen.csv)
 //   Academia.Ingestor.exe --revisar-fragmentos [--Revision:Filtro=texto]
@@ -38,7 +42,8 @@ var revisarFragmentos = args.Contains("--revisar-fragmentos", StringComparer.Ord
 var verificarModelo = args.Contains("--verificar-modelo", StringComparer.OrdinalIgnoreCase);
 var probarBusqueda = args.Contains("--probar-busqueda", StringComparer.OrdinalIgnoreCase);
 var reindexar = args.Contains("--reindexar", StringComparer.OrdinalIgnoreCase);
-string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda", "--reindexar"];
+var reporte = args.Contains("--reporte", StringComparer.OrdinalIgnoreCase);
+string[] modos = ["--vigilar", "--migrar", "--revisar-extraccion", "--revisar-fragmentos", "--verificar-modelo", "--probar-busqueda", "--reindexar", "--reporte"];
 var argsConfig = args.Where(a => !modos.Contains(a, StringComparer.OrdinalIgnoreCase)).ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -110,6 +115,20 @@ try
         await db.Database.MigrateAsync();
         Log.Information("Esquema actualizado.");
         return (int)CodigoSalida.Ok;
+    }
+
+    if (reporte)
+    {
+        // Paso 6: solo lee PostgreSQL.
+        await using var scope = host.Services.CreateAsyncScope();
+        var repo = scope.ServiceProvider.GetRequiredService<IRepositorioIndice>();
+        var reloj = host.Services.GetRequiredService<TimeProvider>();
+        var estado = await repo.ObtenerEstadoAsync(builder.Configuration.GetValue("Reporte:Corridas", 20), CancellationToken.None);
+        var texto = Reporte.DeEstado(estado, reloj.GetUtcNow().UtcDateTime, reloj.LocalTimeZone);
+        var ruta = new EscritorReportes(opcionesIngesta.CarpetaReportes).EscribirEstado(texto);
+        Console.WriteLine(texto);
+        Log.Information("Reporte guardado en {Ruta}", ruta);
+        return estado.Cantidad(EstadoDocumento.Error) > 0 ? (int)CodigoSalida.ConErrores : (int)CodigoSalida.Ok;
     }
 
     if (revisarExtraccion)

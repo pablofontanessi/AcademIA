@@ -62,6 +62,7 @@ investigacion/pdf/*.pdf      --lectura-->       el SHA-256                     c
 6. **Paso 5:** actualiza las fichas de los proyectos e indexa los documentos pendientes (texto, fragmentos y vectores).
    Ver [Paso 5: indexación](#paso-5-indexación).
 7. Registra la corrida y el detalle de cada novedad. En modo vigilancia, las corridas sin novedades no se guardan.
+8. **Paso 6:** escribe el reporte de la corrida en `CarpetaDatos\reportes`. Ver [Paso 6: reportes](#paso-6-reportes).
 
 Protección: si MySQL no devuelve ninguna actividad pero el índice tiene documentos activos, la
 corrida se aborta, para no dar de baja todo el índice por un error de conexión o de configuración.
@@ -96,6 +97,7 @@ src/Academia.Ingestion       Orquestador del Paso 1, resolución de rutas, copia
                              Fragmentacion/ con los fragmentos y las fichas del Paso 3
                              Embeddings/ con el modelo BGE-M3 en ONNX y el caché de vectores del Paso 4
                              Indexacion/ con el indexador del Paso 5 (une los pasos 2 a 4 y guarda)
+                             Reportes/ con los reportes de corrida y de estado del Paso 6
 src/Academia.Infrastructure  EF Core + Npgsql + pgvector (DbContext, migración), lector MySQL
 src/Academia.Ingestor        El .exe, appsettings.json y los .bat
 tests/Academia.Tests         Pruebas (xUnit)
@@ -182,10 +184,13 @@ Academia.Ingestor.exe --reindexar
 
 REM Vigilancia continua (Ctrl+C para salir)
 vigilar-ingesta.bat
+
+REM Estado del índice y últimas corridas (no procesa nada)
+reporte-ingesta.bat
 ```
 
 Códigos de salida: `0` OK · `1` hubo archivos con error · `2` ya hay una corrida en curso · `3` fallo general o configuración inválida.
-Los logs quedan en `CarpetaDatos\logs\ingesta-AAAAMMDD.log`.
+Los logs quedan en `CarpetaDatos\logs\ingesta-AAAAMMDD.log` y los reportes en `CarpetaDatos\reportes`.
 
 Publicación para el servidor:
 ```bat
@@ -202,7 +207,7 @@ dotnet publish src/Academia.Ingestor -c Release -r win-x64 --self-contained -o p
 | 3 | Chunking (~400 tokens, solapamiento 70, encabezado de contexto) + ficha por proyecto | Hecho |
 | 4 | Embeddings BGE-M3 en ONNX Runtime (CPU) | Hecho y verificado |
 | 5 | Indexación transaccional de `pendiente` → `indexado` | Hecho |
-| 6 | Reporte de corridas | Parcial (tablas y log hechos en el Paso 1) |
+| 6 | Registro de corridas, logs y reporte final | Hecho |
 | 7 | Integración con PostgreSQL/MySQL reales y piloto | Pendiente |
 | 8 | Instalación y publicación en el servidor | Pendiente |
 
@@ -498,14 +503,45 @@ Comprobado en PostgreSQL:
 | Índice | 73 informes `indexado`, 4.143 páginas, 5.227 fragmentos y 135 fichas, todos con vector |
 | Tamaño | Base PostgreSQL: 104 MB. Caché de vectores: 22 MB |
 | Corrida siguiente sin novedades | 9 s, sin cargar el modelo |
-## Pendientes generales
+## Paso 6: reportes
 
+Código en `src/Academia.Ingestion/Reportes/`. El registro de corridas (`corridas`, `corrida_detalle`) y los logs con
+Serilog están desde el Paso 1; este paso agrega el **reporte final** legible, en Markdown (se lee en cualquier editor y
+se ve con formato en VS Code o GitHub). Las fechas se muestran en la hora local de la PC.
+
+| Archivo en `CarpetaDatos\reportes` | Cuándo se escribe | Qué tiene |
+|---|---|---|
+| `corrida-AAAAMMDD-HHMMSS.md` | Al terminar cada corrida manual, y en vigilancia solo si hubo novedades | Resumen (nuevos, modificados, duplicados, bajas, indexados, fichas, errores), una fila por archivo con novedades y el estado del índice después de la corrida |
+| `ultima-corrida.md` | Igual que el anterior | Copia del último reporte |
+| `estado-indice.md` | Con `reporte-ingesta.bat` (`--reporte`) | Documentos por estado, totales, documentos que requieren atención y últimas corridas |
+
+- **Documentos que requieren atención:** los que están en `error` (con el motivo, por ejemplo un PDF escaneado) o
+  quedaron `pendiente`. Es la lista que tiene que mirar quien administre el sistema.
+- **Fragmentos sin vector:** si los hubiera, el reporte lo avisa, porque no aparecerían en las búsquedas.
+- **El reporte no frena la ingesta:** si no se puede leer el estado (por ejemplo, PostgreSQL caído), el reporte sale
+  igual con lo que hizo la corrida, y la corrida no cambia de estado. Se probó con las bases detenidas.
+- Se conservan los últimos 200 reportes de corrida.
+- `--reporte` sale con código 1 si hay documentos con error, así un script puede avisar.
+
+Ejemplo real (`reporte-ingesta.bat --Reporte:Corridas=8`, después de la carga inicial):
+
+```
+| **Indexados (consultables)** | 73 |
+...
+Páginas: 4.143 · Fragmentos: 5.227 · Fichas: 135 · Proyectos: 135 (73 con informe final)
+
+| Corrida | Inicio | Modo | Estado | Duración | Nuevos | Modificados | Bajas | Indexados | Fichas | Errores |
+| 6 | 13/12/2026 21:13 | manual | OK | 2 h 14 min | 0 | 0 | 0 | 70 | 0 | 0 |
+| 5 | 13/12/2026 21:03 | manual | OK | 9 min 37 s | 0 | 0 | 0 | 3 | 135 | 0 |
+```
+
+## Pendientes generales
 - [x] Push de la rama `fase1/ingesta`.
 - [x] Paso 3: fragmentos por sección y ficha por proyecto.
 - [x] Paso 4: embeddings BGE-M3 en ONNX (CPU). Falta medir en la PC de la demo, si no es esta.
 - [x] Paso 5: indexación transaccional `pendiente` → `indexado`, conectada a la corrida.
 - [x] Carga inicial completa de los 73 informes (2 h 15 min).
-- [ ] Paso 6: reporte de corridas.
+- [x] Paso 6: registro de corridas, logs y reporte final.
 - [ ] Paso 7: piloto de punta a punta y consultas de prueba de los casos de uso CU-01 a CU-08.
 - [ ] Paso 8: instalación en la PC de la demo (bases como servicio, ingestor programado o en vigilancia).
 - [ ] Decidir si `Context/` (documentos de contexto) se versiona en el repo.

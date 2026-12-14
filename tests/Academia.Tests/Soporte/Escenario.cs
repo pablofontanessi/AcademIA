@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Academia.Domain;
 using Academia.Ingestion;
+using Academia.Ingestion.Reportes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -145,6 +146,29 @@ public sealed class RepositorioFalso : IRepositorioIndice
     public Task<IReadOnlyList<FichaGuardada>> CargarFichasAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<FichaGuardada>>(
             Fichas.Values.Select(f => new FichaGuardada(f.IdInv, f.Contexto, f.Texto, f.Embedding is not null)).ToList());
+
+    /// <summary>Si se asigna, ObtenerEstadoAsync falla con esta excepcion.</summary>
+    public Exception? FallaEstado { get; set; }
+
+    public Task<EstadoIndice> ObtenerEstadoAsync(int ultimasCorridas, CancellationToken ct)
+    {
+        if (FallaEstado is not null) throw FallaEstado;
+        var docs = Documentos.Values.ToList();
+        var chunks = Chunks.Values.SelectMany(c => c).Concat(Fichas.Values).ToList();
+        return Task.FromResult(new EstadoIndice(
+            docs.GroupBy(d => d.Estado).ToDictionary(g => g.Key, g => g.Count()),
+            Paginas.Values.Sum(p => p.Count),
+            chunks.Count(c => c.Tipo == TipoChunk.Fragmento),
+            chunks.Count(c => c.Tipo == TipoChunk.Ficha),
+            chunks.Count(c => c.Embedding is null),
+            Proyectos.Values.Count(p => p.Vigente),
+            docs.Where(d => d.Estado != EstadoDocumento.Baja).Select(d => d.IdInv).Distinct().Count(),
+            docs.Where(d => d.Estado is EstadoDocumento.Error or EstadoDocumento.Pendiente).OrderBy(d => d.IdAct)
+                .Select(d => new DocumentoParaRevisar(d.IdAct, d.IdInv, Proyectos.GetValueOrDefault(d.IdInv)?.Titulo,
+                    d.NombreArchivo, d.Estado, d.Motivo, d.FechaActualizacion))
+                .ToList(),
+            Corridas.AsEnumerable().Reverse().Take(ultimasCorridas).ToList()));
+    }
 
     public Task GuardarFichasAsync(IReadOnlyList<Chunk> fichas, IReadOnlyCollection<int> borrarIdInv, CancellationToken ct)
     {

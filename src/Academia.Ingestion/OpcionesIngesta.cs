@@ -38,6 +38,8 @@ public sealed class OpcionesIngesta
     public string RutaCacheEmbeddings => Path.Combine(CarpetaDatos, "embeddings", "cache-bge-m3.bin");
     public string CarpetaTemporal => Path.Combine(CarpetaDatos, "tmp");
     public string CarpetaLogs => Path.Combine(CarpetaDatos, "logs");
+    /// <summary>Reportes de las corridas y del estado del indice (Paso 6).</summary>
+    public string CarpetaReportes => Path.Combine(CarpetaDatos, "reportes");
     public string RutaBloqueo => Path.Combine(CarpetaDatos, ".ingesta.lock");
 
     public IReadOnlyList<string> TiposEfectivos =>
