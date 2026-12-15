@@ -17,7 +17,7 @@ if (Get-ScheduledTask -TaskPath '\AcademIA\' -TaskName 'AcademIA' -ErrorAction S
 
 if ($BorrarTodo) {
     foreach ($v in 'ConnectionStrings__Indice', 'ConnectionStrings__Investigaciones', 'Ingesta__RaizSitio', 'Ingesta__CarpetaDatos',
-                   'Busqueda__UrlBaseSitio', 'Modelo__Carpeta') {
+                   'Busqueda__UrlBaseSitio', 'Modelo__Carpeta', 'Api__OrigenesPermitidos__0', 'Api__OrigenesPermitidos__1') {
         [Environment]::SetEnvironmentVariable($v, $null, 'User')
     }
     Write-Host 'Variables de entorno eliminadas.'

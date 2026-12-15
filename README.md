@@ -119,6 +119,7 @@ herramientas/demo            Instalación en la PC de la demo: ingestor publicad
                              y preparar-kit.ps1 (kit para instalar en otra PC sin .NET ni descargas grandes)
 docs/                        Instalación en una PC nueva, dependencias e integración con el sitio PHP
 herramientas/pruebas         probar-chat.ps1: las mismas consultas al chat, para comparar modelos
+herramientas/sitio-local     Copia local del sitio PHP de UCSE (PHP 7.0 portable + MariaDB 3307), sin WampServer
 ```
 
 ## Requisitos
@@ -753,6 +754,75 @@ usa son copias idénticas de informes ya indexados. Si alguien los vuelve a carg
 - Para producción (fuera del alcance de la demo), las bases conviene instalarlas como servicios de Windows, con
   permisos de administrador: `pg_ctl register` y `mariadbd --install`.
 
+### Sitio PHP de UCSE en local (sin WampServer)
+
+Para probar y para la integración del chat: una **copia** del sitio del Área de Investigación corriendo en esta PC, sin
+administrador. La carpeta `Proyecto UCSE` no se modifica.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File herramientas\sitio-local\instalar-sitio-local.ps1   # una vez (después, iniciar)
+powershell -ExecutionPolicy Bypass -File herramientas\sitio-local\iniciar-sitio-local.ps1
+powershell -ExecutionPolicy Bypass -File herramientas\sitio-local\detener-sitio-local.ps1
+```
+
+- **Sitio:** `http://localhost/investigacion/` (si el puerto 80 está ocupado, `:8080`). **Administración:**
+  `http://localhost/investigacion/admin/iniciar.php`, con los usuarios de la copia de la base.
+- **Qué instala en `C:\AcademIA\sitio`:**
+  - PHP 7.0.33 portable, con el servidor web integrado de PHP.
+  - Una copia del sitio en `www\investigacion`.
+  - Una MariaDB **solo para el sitio** en el puerto 3307, con la copia de la base cargada. No es la de AcademIA, que
+    sigue en el 3306.
+- **Por qué PHP 7.0 y no 5.5:** PHP 5.6 necesita el runtime de Visual C++ 2012, que pide administrador. El sitio usa
+  `mysql_*` y `ereg`, que PHP 7 eliminó: `compat-php5.php` las implementa con `mysqli` y `preg`. Se carga con
+  `auto_prepend_file`, sin tocar el código del sitio. No se usa una versión posterior a 7.0 porque desde 7.1 llamar a
+  una función con menos argumentos es un error fatal, y el sitio lo hace (`menu()`).
+- **La base, configurada como el MySQL 5.6 de WampServer:** `root` sin clave (es lo que espera el código), solo en
+  127.0.0.1, latin1 por defecto y `sql_mode` permisivo.
+- **Probado:**
+  - Las 25 páginas públicas y de administración que solo muestran datos responden bien.
+  - La búsqueda pública con "Todas las carreras" lista los proyectos desde la base.
+  - Los avisos que quedan en `C:\AcademIA\sitio\logs\php-errores.log` son del propio sitio, y PHP 5.5 también los
+    daría: `menu()` sin argumentos, `web/visor.php` incluye un `mysql.php` que no existe, y páginas de prueba.
+  - **Falta probar** el ingreso a la administración y la subida de un PDF, que necesitan un usuario del sitio.
+- **Datos con doble codificación:** en la sección pública, 51 proyectos muestran `Ã¡` en lugar de `á`. Está así en la
+  base original: se cargaron desde la administración (conexión latin1) con texto UTF-8. El sitio real se ve igual.
+  AcademIA lo repara en su índice.
+- **Integrado con AcademIA:** `instalar-demo.ps1 -SitioLocal` instala el sitio si falta y conecta todo:
+  - el ingestor lee la base del sitio (puerto 3307), con el usuario de solo lectura `academia_lectura`, cuya clave se
+    genera al azar y queda en `credenciales-dev.json`;
+  - el ingestor lee también la carpeta `pdf` de la copia;
+  - los enlaces del chat abren el PDF por `http://localhost/investigacion/pdf/...#page=N`;
+  - la tarea "AcademIA" levanta también el sitio al iniciar sesión.
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -SitioLocal
+  ```
+- **Prueba de punta a punta (15/12/2026), con el código del propio sitio:**
+
+  | Hora | Qué pasó |
+  |---|---|
+  | 17:19:57 | `guardar_eliminar_actividades.php` crea una actividad FINALIZACION en el proyecto 85 y `subir_archivo_pdf.php` sube el PDF (`/pdf/investigacion_85_479.pdf`) |
+  | 17:20:39 | La vigilancia de AcademIA la detecta (42 s después) |
+  | 17:20:44 | Indexada: 18 fragmentos, 16 páginas. El proyecto 85 muestra los dos informes y el enlace abre el PDF por el sitio |
+  | 17:26:07 | El sitio borra la actividad |
+  | 17:27:45 | AcademIA la da de baja (~1,5 min) |
+
+  La actividad de prueba se borró, así que el índice volvió a 73 informes. La baja del sitio no borra el PDF: arma la
+  ruta como `DOCUMENT_ROOT` + `/pdf/...`, sin `investigacion`, y con WampServer falla igual. Es un error del sitio
+  original; el archivo se borró a mano.
+- **Chat en el sitio:** el menú de secciones de `web` (portada `web/index.php` y página de Investigaciones) tiene un
+  botón **AcademIA** al lado de "Investigaciones". Abre en otra pestaña `web/academia.php`, una página con el diseño del
+  sitio que incluye:
+  - consulta, filtros por carrera y año, y ejemplos;
+  - aviso con los segundos de espera;
+  - citas [n] como enlaces al PDF en la página;
+  - fuentes, y botón "Resumir proyecto" (CU-04).
+
+  El navegador llama directo a la API de AcademIA (`http://localhost:5080`), que acepta solo el origen del sitio
+  (CORS, `Api:OrigenesPermitidos`, que configura `-SitioLocal`). Así se evita un PHP intermedio, que trabaría el
+  servidor de PHP (atiende de a un pedido por vez) mientras el modelo local responde. La página y la línea del menú se
+  aplican **solo a la copia** (`herramientas\sitio-local\academia\academia.php`). Para el servidor real, ver
+  `docs/INTEGRACION-CHAT-PHP.md`.
+- **Seguridad:** solo para esta PC. La base del sitio no tiene clave de `root`, igual que en WampServer.
 ### Prueba con el sitio PHP de UCSE (WampServer)
 
 Sirve para probar el circuito real: un administrador carga un informe final en el sitio y AcademIA lo indexa solo. La
@@ -961,6 +1031,48 @@ indicación (por ejemplo, cómo iniciar el modelo local).
   sirve cualquier servidor compatible con OpenAI (Ollama, LM Studio) cambiando `Chat:Local:Url`.
 - **Memoria:** unos 5 GB mientras está iniciado (modelo y contexto de 8.192 tokens).
 
+### Modelo local con placa de video NVIDIA
+
+En CPU cada respuesta tarda de 1 a 3 minutos. Con una placa NVIDIA, el modelo corre en la placa y responde en
+segundos. Las mismas instrucciones sirven para las dos PC: **la placa se detecta sola y, si no hay, todo sigue igual
+que en CPU.**
+
+- **Qué se instala de más** (`instalar-modelo-local.ps1`, solo si detecta una placa NVIDIA con driver, o con
+  `-Aceleracion gpu` para armar el kit en una PC sin placa):
+  - llama.cpp compilado con CUDA 12.4 y su runtime (`cudart`), 764 MB, en `C:\AcademIA\llm\llama.cpp-cuda`. CUDA 12.4
+    y no 13: funciona con drivers desde la versión 527 y con placas más viejas. No hace falta instalar el CUDA Toolkit.
+  - Qwen3-8B Q4_K_M (Apache 2.0, 4,8 GB, `Qwen/Qwen3-8B-GGUF`), si la placa tiene 8 GB o más. Responde mejor que
+    Qwen3-4B (por ejemplo, menos datos sin citar) y en la placa sigue siendo rápido.
+  - La versión para CPU y Qwen3-4B se instalan siempre: son el respaldo.
+- **Cómo elige al iniciar** (`iniciar-modelo-local.ps1`, cada vez que arranca la tarea):
+  1. Pregunta a la versión CUDA qué placas ve (`--list-devices`). Es la misma comprobación que hace al cargar el modelo:
+     si falta la placa, el driver o la versión CUDA, no aparece ninguna.
+  2. Con placa: carga Qwen3-8B (Qwen3-4B si la placa tiene menos de 8 GB) con todas las capas que entren en la placa,
+     contexto en 8 bits y **2 consultas a la vez**.
+  3. Sin placa, o si la carga en la placa falla: CPU con Qwen3-4B, exactamente como antes. El motivo queda en
+     `C:\AcademIA\logs\academia-inicio.log`.
+  4. Lo que quedó andando se guarda en `C:\AcademIA\llm\modelo-activo.json`, y el chat informa ese modelo en cada
+     respuesta.
+- **Forzar:** `-Aceleracion cpu` en `instalar-demo.ps1` (queda guardado para cada inicio) o en
+  `iniciar-modelo-local.ps1`.
+- **Medir:** `herramientas\pruebas\medir-modelo-local.ps1` manda al modelo que está corriendo un pedido del tamaño de
+  una respuesta típica (~2.300 tokens de entrada y 300 de salida) y deja un reporte en `C:\AcademIA\datos\reportes`.
+  Para la calidad de las respuestas: `probar-chat.ps1`.
+
+**Probado en esta PC (sin placa NVIDIA), sobre el puerto 8082 para no tocar el chat:**
+
+| Caso | Resultado |
+|---|---|
+| Inicio normal | Detecta que no hay placa y usa la CPU con Qwen3-4B, como antes |
+| Forzar la placa sin tenerla | Avisa y sigue con la CPU |
+| Placa simulada que falla al cargar | Avisa y sigue con la CPU: el chat no se cae |
+| Placa simulada que carga bien | La versión CUDA acepta las opciones de la placa: 2 consultas a la vez, 8.192 tokens cada una |
+| Descarga de la versión CUDA y Qwen3-8B | Verificadas con su SHA-256. Ahora las descargas se reintentan ante cortes y continúan donde quedaron |
+
+Lo que no se puede probar acá: la velocidad real en la placa. **Estimado para una RTX 3060 Ti (8 GB):** Qwen3-8B
+lee ~2.000 a 3.000 tokens/s y escribe ~60 a 75 tokens/s, unos **5 a 6 segundos por respuesta** (contra 1 a 4 minutos
+en esta PC). Con la placa, el procesador y la RAM pesan poco: un i5 de 10.ª generación y 16 GB alcanzan.
+
 ### Modelo en la nube (Claude)
 
 - `Chat:Proveedor` = `nube`, con la clave en la variable de entorno `ANTHROPIC_API_KEY` (nunca en el archivo).
@@ -1028,8 +1140,8 @@ mismo texto por el solapamiento entre fragmentos consecutivos.
 16 GB, pero conviene no abrir mucho más en la PC de la demo.
 
 **Para que sea más rápido en local:** bajar `Chat:MaxFragmentos` a 3 o 4 y `MaxCaracteresPorFragmento` a 1.200 (menos
-para leer), o usar un modelo de 3B. Una placa de video dedicada lo llevaría a pocos segundos. Con Claude en la nube
-también serían segundos.
+para leer), o usar un modelo de 3B. Una placa de video NVIDIA lo lleva a pocos segundos (ver "Modelo local con placa
+de video NVIDIA"). Con Claude en la nube también serían segundos.
 
 ## Pendientes generales
 
@@ -1043,9 +1155,14 @@ también serían segundos.
 - [ ] Sumar al piloto consultas reales de los investigadores (las actuales las escribí a partir de los títulos).
 - [x] Paso 8: instalación en la PC de la demo (instalador, tarea programada, vigilancia).
 - [ ] Probar la instalación en la PC definitiva de la demo y un reinicio real.
-- [ ] Prueba con el sitio PHP de UCSE en WampServer (carga real de un informe final desde la administración).
+- [x] Sitio PHP de UCSE corriendo en local sin WampServer (`herramientas\sitio-local`).
+- [x] AcademIA integrado con el sitio local (`instalar-demo.ps1 -SitioLocal`): carga y baja de un informe con el código del sitio, de punta a punta.
+- [ ] Probar el ingreso a la administración con un usuario real del sitio.
+- [x] Botón "AcademIA" en el menú de secciones del sitio local, con el chat conectado al modelo local.
 - [x] Fase 2: API de búsqueda (búsqueda, proyecto, relacionados, contexto, páginas, filtros), integrada a la instalación.
 - [x] Fase 3: chat con modelo configurable (local o nube), probado en local con Qwen3-4B.
+- [x] Fase 3: soporte para placa NVIDIA (CUDA + Qwen3-8B), con respaldo automático a CPU. Probado sin placa.
+- [ ] Fase 3: en la PC con RTX 3060 Ti, medir con `medir-modelo-local.ps1` y comparar la calidad con `probar-chat.ps1`.
 - [ ] Fase 3: probar con Claude (`Chat:Proveedor = nube`, requiere créditos de API) y comparar con `probar-chat.ps1`.
 - [ ] Fase 3: decidir el modelo definitivo (calidad, tiempo de respuesta, costo y privacidad).
 - [ ] Integrar el chat al sitio PHP: ver [docs/INTEGRACION-CHAT-PHP.md](docs/INTEGRACION-CHAT-PHP.md) (~3 a 5 días).

@@ -68,7 +68,8 @@ Log.Logger = new LoggerConfiguration()
     .Enrich.FromLogContext()
     .WriteTo.Console(outputTemplate: "{Timestamp:HH:mm:ss} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
     .WriteTo.File(Path.Combine(opcionesIngesta.CarpetaLogs, "ingesta-.log"),
-        rollingInterval: RollingInterval.Day, retainedFileCountLimit: 60,
+        // shared: la corrida manual y la de vigilancia escriben en el mismo archivo (sin, la segunda abre otro "_001").
+        rollingInterval: RollingInterval.Day, retainedFileCountLimit: 60, shared: true,
         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
     .CreateLogger();
 

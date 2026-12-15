@@ -16,7 +16,8 @@ if ($tarea -and $tarea.State -eq 'Running') {
 
 foreach ($programa in @(@{ Nombre = 'Academia.Ingestor'; Ruta = 'ingestor\Academia.Ingestor.exe'; Texto = 'Ingestor' },
                         @{ Nombre = 'Academia.Api'; Ruta = 'api\Academia.Api.exe'; Texto = 'API' },
-                        @{ Nombre = 'llama-server'; Ruta = 'llm\llama.cpp\llama-server.exe'; Texto = 'Modelo local' })) {
+                        @{ Nombre = 'llama-server'; Ruta = 'llm\llama.cpp\llama-server.exe'; Texto = 'Modelo local' },
+                        @{ Nombre = 'llama-server'; Ruta = 'llm\llama.cpp-cuda\llama-server.exe'; Texto = 'Modelo local (placa de video)' })) {
     $ruta = Join-Path $Raiz $programa.Ruta
     foreach ($p in Get-Process -Name $programa.Nombre -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $ruta }) {
         Stop-Process -Id $p.Id -Force
@@ -25,5 +26,7 @@ foreach ($programa in @(@{ Nombre = 'Academia.Ingestor'; Ruta = 'ingestor\Academ
 }
 
 if (-not $DejarBases) {
+    $sitio = Join-Path $Raiz 'scripts\detener-sitio-local.ps1'
+    if (Test-Path (Join-Path $Raiz 'sitio\sitio-local.json')) { if (Test-Path $sitio) { & $sitio -Raiz $Raiz } }
     & (Join-Path $Raiz 'scripts\detener-bases.ps1') -Raiz $Raiz
 }

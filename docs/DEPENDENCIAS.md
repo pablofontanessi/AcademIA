@@ -19,8 +19,12 @@ Todos quedan en `C:\AcademIA`, se instalan sin administrador y se verifican con 
 | MariaDB | 11.4.14 LTS | GPL v2 (servidor aparte; AcademIA no lo enlaza) | Copia local de la base del sistema de investigaciones | downloads.mariadb.org (zip oficial, SHA-256) | ~300 MB |
 | BGE-M3 (BAAI) | revisión `main` (ONNX + tokenizador) | MIT | Vectores para la búsqueda por significado (1024 dimensiones) | huggingface.co/BAAI/bge-m3 | 2,2 GB |
 | llama.cpp (`llama-server`) | b13269 (CPU, Windows x64) | MIT | Sirve el modelo de lenguaje local, con API compatible con OpenAI | github.com/ggml-org/llama.cpp (release, SHA-256) | 26 MB |
-| Qwen3-4B | Q4_K_M (GGUF) | Apache 2.0 | Modelo de lenguaje local del chat | huggingface.co/Qwen/Qwen3-4B-GGUF | 2,4 GB |
+| Qwen3-4B | Q4_K_M (GGUF) | Apache 2.0 | Modelo de lenguaje local del chat (CPU, y respaldo si la placa falla) | huggingface.co/Qwen/Qwen3-4B-GGUF | 2,4 GB |
+| llama.cpp con CUDA (solo con placa NVIDIA) | b13269 (CUDA 12.4, Windows x64) + `cudart` 12.4 | MIT (llama.cpp); licencia de redistribución de NVIDIA (`cudart`, cuBLAS) | El mismo servidor, corriendo el modelo en la placa de video | github.com/ggml-org/llama.cpp (release, SHA-256) | 764 MB |
+| Qwen3-8B (solo con placa de 8 GB o más) | Q4_K_M (GGUF) | Apache 2.0 | Modelo de lenguaje del chat en la placa de video | huggingface.co/Qwen/Qwen3-8B-GGUF | 4,8 GB |
+| Driver de NVIDIA (solo con placa) | 527.41 o posterior | Propietaria de NVIDIA | Lo necesita la versión CUDA. Suele venir instalado; actualizarlo pide administrador | nvidia.com | — |
 | Runtime de Visual C++ 2015-2022 | 14.52 | Licencia de redistribución de Microsoft | Lo necesitan llama.cpp y ONNX Runtime | conda-forge (`vc14_runtime`), copiado junto a cada programa | ~2 MB |
+| PHP (solo para la copia local del sitio) | 7.0.33 NTS x64 | PHP License 3.01 | Correr el sitio PHP de UCSE sin WampServer (`herramientas/sitio-local`) | windows.php.net (archivo; SHA-256 fijado en el script) | ~25 MB |
 | Runtime de .NET | 10.0 | MIT | Ejecuta el ingestor y la API | Incluido en la publicación *self-contained* | dentro de ~135 y ~176 MB |
 
 Hashes fijados en el código:
@@ -104,6 +108,8 @@ Con el chat en modo local, **ningún dato sale de la PC** después de la instala
 | 3306 | MariaDB (o el MySQL del sitio) | `127.0.0.1` |
 | 5080 | API de AcademIA | `http://localhost:5080` |
 | 8081 | Modelo local (`llama-server`) | `http://127.0.0.1:8081` |
+| 80 (u 8080) | Copia local del sitio PHP (opcional) | `http://localhost/investigacion/` |
+| 3307 | MariaDB de la copia local del sitio (opcional) | `127.0.0.1` |
 
 ## 7. Variables de entorno del usuario
 
@@ -123,7 +129,8 @@ Las contraseñas de las bases están además en `C:\AcademIA\credenciales-dev.js
 
 | | Mínimo probado | Recomendado |
 |---|---|---|
-| Procesador | Intel i5-1035G1 (4 núcleos, AVX2) | 6 a 8 núcleos, o una placa de video para el modelo local |
+| Procesador | Intel i5-1035G1 (4 núcleos, AVX2) | 6 a 8 núcleos sin placa; con placa NVIDIA alcanza un i5 o Ryzen 5 de los últimos 5 años |
+| Placa de video | Ninguna (el modelo corre en la CPU) | NVIDIA con 8 GB o más (por ejemplo RTX 3060 Ti, 3060 12 GB, 4060): Qwen3-8B en la placa |
 | Memoria | 16 GB | 16 a 32 GB |
 | Disco | 15 GB libres | SSD |
-| Tiempo de respuesta del chat local | 30 a 160 s (promedio ~96 s) | Con placa de video o con Claude: pocos segundos |
+| Tiempo de respuesta del chat local | 30 a 160 s (promedio ~96 s) | Con placa NVIDIA de 8 GB, estimado 5 a 6 s con Qwen3-8B (medir con `medir-modelo-local.ps1`); con Claude, pocos segundos |

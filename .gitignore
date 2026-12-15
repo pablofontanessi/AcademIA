@@ -11,3 +11,7 @@ appsettings.*.local.json
 
 # Sistema PHP de referencia: PDFs (221 MB) y base con datos personales. No se versiona.
 Proyecto UCSE/
+
+# Credenciales del sitio local y de las bases (nunca al repositorio)
+herramientas/credenciales-sitio-local.txt
+

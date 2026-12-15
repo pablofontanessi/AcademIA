@@ -36,10 +36,10 @@ builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ManejadorErrores>();
 builder.Services.AddOpenApi();
 
-// CORS solo si se configuran origenes (por ejemplo, el sitio PHP llamando desde el navegador).
+// CORS solo si se configuran origenes: el chat del sitio PHP (sactin/academia.php) llama desde el navegador a /api/chat (POST, JSON).
 var origenes = builder.Configuration.GetSection($"{OpcionesApi.Seccion}:OrigenesPermitidos").Get<string[]>() ?? [];
 if (origenes.Length > 0)
-    builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(origenes).WithMethods("GET").WithHeaders("X-Api-Key")));
+    builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(origenes).WithMethods("GET", "POST").WithHeaders("Content-Type", "X-Api-Key")));
 
 var app = builder.Build();
 

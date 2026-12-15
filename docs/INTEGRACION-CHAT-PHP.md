@@ -58,6 +58,12 @@ Hasta ahora no se modificó nada del sitio (`Proyecto UCSE/`): todo lo de este d
 
 ### Paso 1. Sitio PHP funcionando junto a AcademIA (½ día)
 
+**Sin administrador** ya está resuelto: `herramientas\sitio-local\instalar-sitio-local.ps1` levanta una copia del sitio
+con PHP 7.0 portable y su propia MariaDB (puerto 3307) en `http://localhost/investigacion/`. Ver la sección "Sitio PHP
+de UCSE en local" del README. **Hecho:** `instalar-demo.ps1 -SitioLocal` conecta AcademIA a esa copia, y se probó de
+punta a punta con el código del sitio: alta, subida e indexación en 47 s, y baja. Con WampServer, que requiere
+administrador:
+
 1. Instalar WampServer 2.5 y cargar el sitio y la base, como indica el README en la sección "Prueba con el sitio PHP de
    UCSE". El sitio se **copia** a `C:\wamp\www\investigacion`; el original no se toca.
 2. Reinstalar AcademIA apuntando al sitio publicado. Así los enlaces de las citas son `http://localhost/investigacion/pdf/...#page=N`:
@@ -193,7 +199,7 @@ async function preguntar(texto) {
 | Mejora | Por qué | Estado |
 |---|---|---|
 | **Respuesta en streaming** (`POST /api/chat/stream`, con Server-Sent Events) | Con el modelo local, 1 a 2 minutos sin ver nada parece un cuelgue. Mostrando el texto a medida que se escribe, la espera se percibe mucho menor. llama.cpp y Claude permiten streaming | Pendiente |
-| **Cola y aviso de espera** | `llama-server` atiende una pregunta por vez y las demás esperan. Con 10 investigadores a la vez, la última espera varios minutos. Se puede informar el lugar en la cola, o iniciar el modelo con `--parallel 2` (más memoria, y cada respuesta más lenta) | Pendiente |
+| **Cola y aviso de espera** | `llama-server` atiende una pregunta por vez y las demás esperan. Con 10 investigadores a la vez, la última espera varios minutos. Se puede informar el lugar en la cola. Con placa NVIDIA el modelo ya atiende 2 a la vez y cada respuesta tarda segundos | Pendiente en CPU; resuelto en buena parte con placa |
 | **Límite de pedidos por usuario** | Evita que una persona sature el modelo | Pendiente (en el proxy o en la API) |
 | **`accion=filtros` y `accion=relacionados` en el proxy** | Para los filtros (CU-02) y "ver relacionados" (CU-05) desde la página | Pendiente |
 

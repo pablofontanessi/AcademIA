@@ -6,7 +6,9 @@ Esta guía deja funcionando, en una PC con Windows que no tiene nada instalado, 
 - **La copia del sistema de investigaciones:** MariaDB, con la base del sitio.
 - **El ingestor** en modo vigilancia: detecta solo los informes finales nuevos.
 - **La API de búsqueda y el chat:** `http://localhost:5080`.
-- **El modelo de lenguaje local del chat:** llama.cpp + Qwen3-4B, en `http://127.0.0.1:8081`.
+- **El modelo de lenguaje local del chat:** llama.cpp + Qwen3-4B, en `http://127.0.0.1:8081`. Si la PC tiene una
+  placa NVIDIA, el instalador la detecta y usa Qwen3-8B en la placa (respuestas en segundos); no hay que hacer nada
+  distinto. Si la placa no se puede usar, sigue con la CPU.
 
 Todo arranca solo al iniciar sesión en Windows, sin ventanas y **sin permisos de administrador**.
 
@@ -163,6 +165,10 @@ cd C:\AcademIA-repo
 powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos -Publicacion C:\AcademIA-kit\publicacion -CacheEmbeddings C:\AcademIA-kit\cache-bge-m3.bin
 ```
 
+**Para incluir el sitio PHP de UCSE** (una copia local, integrada con AcademIA): reemplazar `-EnlacesALosArchivos` por
+`-SitioLocal`. Queda en `http://localhost/investigacion/`, y un informe cargado desde su administración llega solo a
+AcademIA. Ver el README, "Sitio PHP de UCSE en local".
+
 Qué significa cada opción:
 - `-EnlacesALosArchivos`: los enlaces del chat abren el PDF directo desde la carpeta, en la página citada. Sirve
   cuando la PC no tiene el sitio PHP publicado. Si lo tiene, ver la sección "Prueba con el sitio PHP de UCSE" del
@@ -242,7 +248,7 @@ Hacé todas las comprobaciones en una **consola nueva**. Si algo no da lo espera
 |---|---|---|
 | 1 | `Get-ScheduledTask -TaskPath '\AcademIA\' \| Select TaskName, State` | `AcademIA  Running` |
 | 2 | `Get-Process llama-server, Academia.Api, Academia.Ingestor \| Select Name, Id` | Los tres procesos |
-| 3 | `Invoke-RestMethod http://localhost:5080/api/estado` | `modeloCargado: True`, `informesIndexados: 73`, chat `local / Qwen3-4B-Q4_K_M` |
+| 3 | `Invoke-RestMethod http://localhost:5080/api/estado` | `modeloCargado: True`, `informesIndexados: 73`, chat `local / Qwen3-4B-Q4_K_M` (con placa NVIDIA de 8 GB: `Qwen3-8B-Q4_K_M`) |
 | 4 | `C:\AcademIA\ingestor\reporte-ingesta.bat` | 73 indexados, ninguno con error |
 | 5 | `C:\AcademIA\ingestor\consultar-indice.bat "existe alguna investigacion sobre turismo rural"` | Proyectos 79, 112 y 128 con enlaces |
 | 6 | `& C:\AcademIA\ingestor\Academia.Ingestor.exe --piloto` | `criterios de aceptacion OK; ... 39/39; ... 5/5` |
@@ -295,6 +301,7 @@ disparo".
 | Falla `VCRUNTIME140.dll` o `MSVCP140.dll` | Falta el runtime de Visual C++ | Volver a ejecutar `instalar-demo.ps1`: copia esas DLL junto a cada programa. Como alternativa, con administrador, instalar el "Visual C++ Redistributable 2015-2022 x64" de Microsoft |
 | Robocopy o el Explorador fallan con algunos PDF, o "la ruta es demasiado larga" | Pasa el límite de 260 caracteres | Repositorio en una ruta corta (`C:\AcademIA-repo`, 50 caracteres como máximo) y copiar con `robocopy` |
 | `/api/estado` responde 503 "Índice no disponible" | PostgreSQL detenido | `powershell -ExecutionPolicy Bypass -File C:\AcademIA\scripts\iniciar-bases.ps1` |
+| La PC tiene placa NVIDIA pero el chat sigue tardando minutos | El modelo arrancó en la CPU: falta el driver, es anterior a 527.41, o la versión CUDA no se instaló | Ver el motivo en `C:\AcademIA\logs\academia-inicio.log` y qué quedó andando en `C:\AcademIA\llm\modelo-activo.json`. Actualizar el driver de NVIDIA (pide administrador), volver a ejecutar `instalar-demo.ps1` y reiniciar la tarea |
 | `/api/chat` responde 503 "Modelo de lenguaje no disponible" | El modelo local no está corriendo o se quedó sin memoria | `powershell -ExecutionPolicy Bypass -File C:\AcademIA\scripts\iniciar-modelo-local.ps1`. Si no arranca, ver `C:\AcademIA\logs\llama-server.log`; cerrar programas para liberar memoria (necesita ~5 GB) |
 | El chat tarda más de 3 minutos | Procesador ocupado (por ejemplo, la primera indexación) o PC más lenta | Esperar a que termine la indexación. Para acelerar: en `C:\AcademIA\api\appsettings.json`, bajar `Chat:MaxFragmentos` a 3 y reiniciar la tarea |
 | `reporte-ingesta.bat` muestra informes pendientes durante mucho tiempo | Primera indexación sin caché (~2 h) | Es normal en el camino B. No suspender la PC |

@@ -11,16 +11,20 @@
     AcademIA\      archivos que se copian sobre C:\AcademIA antes de instalar, para no descargarlos de nuevo:
                    modelo BGE-M3 (2,2 GB), modelo local Qwen3-4B (2,4 GB), zips de MariaDB y llama.cpp, micromamba
                    y su cache de paquetes. Los instaladores igual verifican cada archivo con su SHA-256.
+                   Si en esta PC estan (instalar-modelo-local.ps1 -Aceleracion gpu), tambien la version CUDA de
+                   llama.cpp (764 MB) y Qwen3-8B (4,8 GB), para una PC con placa NVIDIA. -SinGpu los deja afuera.
     cache-bge-m3.bin   vectores ya calculados: la carga inicial pasa de ~2 horas a minutos.
     LEEME.txt
-  Tamano aproximado: 6 GB.
+  Tamano aproximado: 6,6 GB; 12 GB con lo de la placa de video.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File herramientas\demo\preparar-kit.ps1 -Destino E:\kit-academia
 #>
 param(
     [Parameter(Mandatory)][string]$Destino,
-    [string]$Raiz = 'C:\AcademIA'
+    [string]$Raiz = 'C:\AcademIA',
+    # Para una PC sin placa NVIDIA: no lleva la version CUDA de llama.cpp ni Qwen3-8B.
+    [switch]$SinGpu
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -57,8 +61,11 @@ foreach ($p in @(@{ Proyecto = 'Academia.Ingestor'; Sub = 'ingestor' }, @{ Proye
 Write-Paso 'Modelos, instaladores descargados y cache (se copian sobre C:\AcademIA en la PC nueva)'
 $kit = Join-Path $Destino 'AcademIA'
 Copy-Carpeta (Join-Path $Raiz 'modelos\bge-m3') (Join-Path $kit 'modelos\bge-m3')
-Get-ChildItem (Join-Path $Raiz 'llm\modelos') -Filter *.gguf | ForEach-Object { Copy-Requerido $_.FullName (Join-Path $kit "llm\modelos\$($_.Name)") }
-Get-ChildItem (Join-Path $Raiz 'descargas') -File | Where-Object { $_.Extension -eq '.zip' } |
+# Lo de la placa de video: Qwen3-8B y los zips de CUDA (se reconocen por el nombre).
+$esGpu = { param($nombre) $nombre -match '^Qwen3-8B|cuda' }
+Get-ChildItem (Join-Path $Raiz 'llm\modelos') -Filter *.gguf | Where-Object { -not ($SinGpu -and (& $esGpu $_.Name)) } |
+    ForEach-Object { Copy-Requerido $_.FullName (Join-Path $kit "llm\modelos\$($_.Name)") }
+Get-ChildItem (Join-Path $Raiz 'descargas') -File | Where-Object { $_.Extension -eq '.zip' -and -not ($SinGpu -and (& $esGpu $_.Name)) } |
     ForEach-Object { Copy-Requerido $_.FullName (Join-Path $kit "descargas\$($_.Name)") }
 Copy-Requerido (Join-Path $Raiz 'herramientas\micromamba.exe') (Join-Path $kit 'herramientas\micromamba.exe')
 if (Test-Path (Join-Path $Raiz 'mamba\pkgs')) { Copy-Carpeta (Join-Path $Raiz 'mamba\pkgs') (Join-Path $kit 'mamba\pkgs') }
@@ -72,6 +79,8 @@ Seguir repo\docs\INSTALACION-PC-NUEVA.md (seccion "Instalacion con el kit"). Res
   2. Copiar la carpeta "repo" a, por ejemplo, C:\AcademIA-repo.
   3. En PowerShell, desde C:\AcademIA-repo:
      powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos -Publicacion <kit>\publicacion -CacheEmbeddings <kit>\cache-bge-m3.bin
+  Si la PC tiene placa NVIDIA, el instalador la detecta y usa la version CUDA y Qwen3-8B (si vienen en el kit, no
+  los descarga). Despues de instalar, medir con: powershell -ExecutionPolicy Bypass -File herramientas\pruebas\medir-modelo-local.ps1
 "@ | Set-Content (Join-Path $Destino 'LEEME.txt') -Encoding UTF8
 
 $total = (Get-ChildItem $Destino -Recurse -File | Measure-Object Length -Sum).Sum / 1GB

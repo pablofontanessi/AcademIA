@@ -52,8 +52,14 @@ foreach ($a in $archivos) {
     $temporal = "$destino.descarga"
     Write-Host "Descargando $url ..."
     if ($curl) {
-        & $curl.Source -L --fail --silent --show-error --retry 3 -o $temporal $url
-        if ($LASTEXITCODE -ne 0) { throw "curl fallo al descargar $url (codigo $LASTEXITCODE)." }
+        # Reintenta cualquier corte de red y continua desde donde quedo (-C -): son archivos de varios GB.
+        & $curl.Source -L --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors -C - -o $temporal $url
+        if ($LASTEXITCODE -ne 0) {
+            # Si no se pudo continuar la descarga anterior, una vez mas desde cero.
+            Remove-Item $temporal -Force -ErrorAction SilentlyContinue
+            & $curl.Source -L --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors -o $temporal $url
+            if ($LASTEXITCODE -ne 0) { throw "curl fallo al descargar $url (codigo $LASTEXITCODE). Revisar la conexion y volver a ejecutar: continua donde quedo." }
+        }
     } else {
         Invoke-WebRequest $url -OutFile $temporal -UseBasicParsing -TimeoutSec 3600
     }

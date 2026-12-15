@@ -26,11 +26,12 @@ public class ApiTests : IDisposable
         try { Directory.Delete(_datos, true); } catch (IOException) { }
     }
 
-    private HttpClient Cliente(string? clave = null)
+    private HttpClient Cliente(string? clave = null, string? origen = null)
     {
         var fabrica = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Ingesta:CarpetaDatos", _datos);
+            if (origen is not null) b.UseSetting("Api:OrigenesPermitidos:0", origen);
             b.UseSetting("Api:PrecargarModelo", "false");
             b.UseSetting("Api:Clave", clave ?? "");
             b.ConfigureServices(s =>
@@ -200,6 +201,26 @@ public class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode);
         Assert.Equal("Modelo de lenguaje no disponible", problema.GetProperty("title").GetString());
         Assert.Contains("iniciar-modelo-local", problema.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task El_chat_del_sitio_puede_llamar_desde_el_navegador()
+    {
+        // Pedido previo (preflight) que hace el navegador antes del POST con JSON desde http://localhost (sactin/academia.php).
+        var previo = new HttpRequestMessage(HttpMethod.Options, "/api/chat");
+        previo.Headers.Add("Origin", "http://localhost");
+        previo.Headers.Add("Access-Control-Request-Method", "POST");
+        previo.Headers.Add("Access-Control-Request-Headers", "content-type");
+
+        var permitido = await Cliente(origen: "http://localhost").SendAsync(previo);
+        var otro = new HttpRequestMessage(HttpMethod.Options, "/api/chat");
+        otro.Headers.Add("Origin", "http://otro-sitio.com");
+        otro.Headers.Add("Access-Control-Request-Method", "POST");
+        var rechazado = await Cliente(origen: "http://localhost").SendAsync(otro);
+
+        Assert.Equal("http://localhost", permitido.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Contains("POST", permitido.Headers.GetValues("Access-Control-Allow-Methods").Single());
+        Assert.False(rechazado.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
     [Fact]
