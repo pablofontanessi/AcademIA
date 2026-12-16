@@ -30,9 +30,10 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
 function Write-Paso($texto) { Write-Host "`n==> $texto" -ForegroundColor Cyan }
-function Copy-Carpeta([string]$origen, [string]$destino, [string[]]$excluir = @()) {
+function Copy-Carpeta([string]$origen, [string]$destino, [string[]]$excluir = @(), [string[]]$excluirArchivos = @()) {
     $argumentos = @($origen, $destino, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2')
     if ($excluir.Count -gt 0) { $argumentos += '/XD'; $argumentos += $excluir }
+    if ($excluirArchivos.Count -gt 0) { $argumentos += '/XF'; $argumentos += $excluirArchivos }
     & robocopy @argumentos | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy fallo copiando $origen (codigo $LASTEXITCODE)." }
 }
@@ -48,7 +49,9 @@ New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path
 
 Write-Paso 'Repositorio (con Proyecto UCSE, sin bin/obj/.git/.claude)'
-Copy-Carpeta $repo (Join-Path $Destino 'repo') @('bin', 'obj', '.git', '.vs', '.claude', 'TestResults')
+# Sin secretos de esta PC (estan en .gitignore): la PC nueva genera sus propias claves al instalar.
+Copy-Carpeta $repo (Join-Path $Destino 'repo') @('bin', 'obj', '.git', '.vs', '.claude', 'TestResults') `
+             @('credenciales-sitio-local.txt', 'appsettings.*.local.json', '*.env')
 
 Write-Paso 'Ingestor y API publicados (self-contained, win-x64)'
 foreach ($p in @(@{ Proyecto = 'Academia.Ingestor'; Sub = 'ingestor' }, @{ Proyecto = 'Academia.Api'; Sub = 'api' })) {

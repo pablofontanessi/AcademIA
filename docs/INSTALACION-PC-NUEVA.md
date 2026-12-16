@@ -63,7 +63,7 @@ Además quedan:
 | Windows | 10 u 11 de 64 bits | Los programas son de 64 bits |
 | Memoria | 16 GB (con 12 GB anda justo) | Modelo local ~5,3 GB + API ~1,4 GB + bases |
 | Procesador | 4 núcleos con AVX2 (Intel desde 2013, AMD desde 2015) | El modelo local corre en el procesador |
-| Disco libre en C: | 15 GB | 7 GB de instalación, más descargas y margen |
+| Disco libre en C: | 15 GB (25 GB con placa NVIDIA) | 7 GB de instalación, más descargas y margen; con placa, Qwen3-8B y la versión CUDA suman ~7 GB |
 | Internet | Sí, durante la instalación | PostgreSQL y MariaDB se descargan siempre; con el kit, unos 400 MB |
 | Usuario de Windows | El que va a usar la demo | La tarea y las variables son de ese usuario. **No hace falta ser administrador** |
 | Energía | Enchufada, sin suspensión durante la instalación | La primera indexación no tiene que cortarse |
@@ -84,7 +84,8 @@ foreach ($p in 5432,3306,5080,8081) {
 
 Qué tenés que ver:
 - 64 bits, 16 GB o más, 4 núcleos o más, 15 GB libres o más y PowerShell 5.1.
-- Los cuatro sitios en **OK**. Con el kit alcanza con `conda.anaconda.org` y `downloads.mariadb.org`.
+- Los cuatro sitios en **OK**. Con el kit, `github.com` puede faltar; los otros tres hacen falta (PostgreSQL se instala
+  desde conda-forge, y de MariaDB y Hugging Face se consultan los hashes para verificar los archivos del kit).
 - Los cuatro puertos **libres**.
 
 Si algo no da:
@@ -100,7 +101,7 @@ Si algo no da:
 
 | | **A: con kit (recomendado)** | **B: desde cero** |
 |---|---|---|
-| Qué hace falta | La PC de desarrollo (esta) con todo instalado, y un disco externo de 8 GB o más | Internet y el SDK de .NET 10 en la PC nueva |
+| Qué hace falta | La PC de desarrollo (esta) con todo instalado, y un disco externo de 16 GB o más (8 GB con `-SinGpu`) | Internet y el SDK de .NET 10 en la PC nueva |
 | Descargas en la PC nueva | ~400 MB (PostgreSQL y MariaDB) | ~5 GB |
 | .NET en la PC nueva | No hace falta | Hay que instalar el SDK |
 | Primera indexación | Minutos (usa los vectores ya calculados) | ~2 horas |
@@ -113,7 +114,7 @@ Si algo no da:
 ### 3.1. En la PC de desarrollo: armar el kit
 
 1. Conectá un disco externo **formateado en NTFS o exFAT** (FAT32 no sirve para archivos de más de 4 GB) con
-   8 GB libres. Supongamos que es `E:`.
+   16 GB libres. Supongamos que es `E:`. Para una PC sin placa NVIDIA, agregá `-SinGpu` al comando y alcanza con 8 GB.
 2. Abrí PowerShell en la carpeta del repositorio y ejecutá:
 
    ```powershell
@@ -123,7 +124,7 @@ Si algo no da:
 
    **Usá una ruta corta como `E:\kit`.** Algunos PDF del sitio tienen nombres muy largos, y una ruta larga pasa el
    límite de 260 caracteres de Windows.
-3. Tarda unos 4 minutos. Al final tiene que decir `Kit listo en E:\kit (6,6 GB).` Adentro quedan:
+3. Tarda unos 7 minutos. Al final tiene que decir `Kit listo en E:\kit (12,1 GB).` (6,6 GB con `-SinGpu`). Adentro quedan:
    `AcademIA\`, `publicacion\`, `repo\`, `cache-bge-m3.bin` y `LEEME.txt`.
 
 > El kit tiene la copia de la base del sitio y los PDF, con datos personales. Guardalo y transportalo con cuidado.
@@ -146,6 +147,7 @@ Qué tenés que ver: cada comando termina sin la palabra `ERROR`. Robocopy no mu
 ```powershell
 Test-Path "C:\AcademIA\modelos\bge-m3\onnx\model.onnx_data"      # True
 Test-Path "C:\AcademIA\llm\modelos\Qwen3-4B-Q4_K_M.gguf"          # True
+Test-Path "C:\AcademIA\llm\modelos\Qwen3-8B-Q4_K_M.gguf"          # True si el kit trae lo de la placa
 Test-Path "C:\AcademIA-repo\Proyecto UCSE"                        # True
 Test-Path "C:\AcademIA-kit\publicacion\api\Academia.Api.exe"      # True
 Test-Path "C:\AcademIA-kit\cache-bge-m3.bin"                      # True
@@ -162,12 +164,17 @@ Get-ChildItem C:\AcademIA-repo, C:\AcademIA, C:\AcademIA-kit -Recurse -File -Err
 
 ```powershell
 cd C:\AcademIA-repo
-powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos -Publicacion C:\AcademIA-kit\publicacion -CacheEmbeddings C:\AcademIA-kit\cache-bge-m3.bin
+powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -SitioLocal -Publicacion C:\AcademIA-kit\publicacion -CacheEmbeddings C:\AcademIA-kit\cache-bge-m3.bin
 ```
 
-**Para incluir el sitio PHP de UCSE** (una copia local, integrada con AcademIA): reemplazar `-EnlacesALosArchivos` por
-`-SitioLocal`. Queda en `http://localhost/investigacion/`, y un informe cargado desde su administración llega solo a
-AcademIA. Ver el README, "Sitio PHP de UCSE en local".
+`-SitioLocal` instala también la copia local del sitio PHP de UCSE, integrada con AcademIA: queda en
+`http://localhost/investigacion/`, con el chat en el botón "AcademIA" del menú de `web/index.php`, y un informe cargado
+desde su administración llega solo a AcademIA. **Sin el sitio:** reemplazar `-SitioLocal` por `-EnlacesALosArchivos`.
+
+**Con placa NVIDIA** no hay que agregar nada: el instalador la detecta y deja Qwen3-8B corriendo en la placa. Para
+confirmarlo, después de instalar: `Get-Content C:\AcademIA\llm\modelo-activo.json` tiene que decir
+`"Aceleracion": "gpu"`, y `powershell -ExecutionPolicy Bypass -File herramientas\pruebas\medir-modelo-local.ps1` mide
+el tiempo por respuesta.
 
 Qué significa cada opción:
 - `-EnlacesALosArchivos`: los enlaces del chat abren el PDF directo desde la carpeta, en la página citada. Sirve
