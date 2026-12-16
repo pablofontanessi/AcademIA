@@ -238,11 +238,15 @@ Sirve si no tenés acceso a la PC de desarrollo. Hace falta internet durante tod
 3. **Instalar:**
    ```powershell
    cd C:\AcademIA-repo
-   powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos
+   powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -SitioLocal
    ```
-   Baja unos 5 GB: modelos, PostgreSQL y MariaDB. Según la conexión, tarda de 30 a 90 minutos.
-4. **Primera indexación:** la tarea la hace sola y tarda unas **2 horas**, porque calcula los vectores de cero. Seguila
-   con `reporte-ingesta.bat`, como en el paso 3.4. La PC no tiene que suspenderse mientras tanto.
+   Baja unos 5 GB (modelos, PostgreSQL, MariaDB y PHP), y unos 5 GB más si la PC tiene una placa NVIDIA (la versión
+   CUDA y Qwen3-8B). Según la conexión, tarda de 30 a 90 minutos.
+   - **Atajo opcional:** el caché de vectores de la PC de desarrollo (`C:\AcademIA\datos\embeddings\cache-bge-m3.bin`, unos
+     22 MB) se puede pasar en un pendrive y agregar `-CacheEmbeddings <ruta del archivo>`. La primera indexación baja de
+     unas 2 horas a minutos.
+4. **Primera indexación:** la tarea la hace sola y, sin el caché, tarda unas **2 horas**, porque calcula los vectores de
+   cero. Seguila con `reporte-ingesta.bat`, como en el paso 3.4. La PC no tiene que suspenderse mientras tanto.
 
 ---
 
