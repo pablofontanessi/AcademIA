@@ -78,7 +78,9 @@ Seguir repo\docs\INSTALACION-PC-NUEVA.md (seccion "Instalacion con el kit"). Res
   1. Copiar la carpeta "AcademIA" de este kit a C:\  (queda C:\AcademIA\modelos, C:\AcademIA\llm, ...).
   2. Copiar la carpeta "repo" a, por ejemplo, C:\AcademIA-repo.
   3. En PowerShell, desde C:\AcademIA-repo:
-     powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -EnlacesALosArchivos -Publicacion <kit>\publicacion -CacheEmbeddings <kit>\cache-bge-m3.bin
+     powershell -ExecutionPolicy Bypass -File herramientas\demo\instalar-demo.ps1 -SitioLocal -Publicacion <kit>\publicacion -CacheEmbeddings <kit>\cache-bge-m3.bin
+     (-SitioLocal instala tambien la copia del sitio de UCSE con el chat en http://localhost/investigacion/web/index.php.
+      Sin el sitio: -EnlacesALosArchivos en lugar de -SitioLocal.)
   Si la PC tiene placa NVIDIA, el instalador la detecta y usa la version CUDA y Qwen3-8B (si vienen en el kit, no
   los descarga). Despues de instalar, medir con: powershell -ExecutionPolicy Bypass -File herramientas\pruebas\medir-modelo-local.ps1
 "@ | Set-Content (Join-Path $Destino 'LEEME.txt') -Encoding UTF8
