@@ -50,6 +50,30 @@ $descargas = Join-Path $Raiz 'descargas'
 New-Item -ItemType Directory -Force $carpetaLlama, $carpetaModelos, $descargas | Out-Null
 $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
 
+# Descarga con curl y, ante un corte de red, sigue desde donde quedo: son archivos de varios GB. Cada reintento es un
+# curl nuevo con -C - (continua desde el tamano del archivo). No se usa --retry de curl: si ya escribio datos, al
+# reintentar descarta lo bajado en esa llamada y empieza de nuevo.
+function Invoke-DescargaCurl([string]$url, [string]$temporal) {
+    # Con 'Stop', PowerShell 5.1 puede convertir el mensaje de error de curl en excepcion y cortar los reintentos.
+    $ErrorActionPreference = 'Continue'
+    $intentos = 8
+    for ($i = 1; $i -le $intentos; $i++) {
+        # --speed-limit/--speed-time: si la conexion queda colgada (un minuto sin datos, por ejemplo al cambiar de
+        # red), curl corta y se reintenta.
+        & $curl.Source -L --fail --silent --show-error --speed-limit 1 --speed-time 60 -C - -o $temporal $url
+        $codigo = $LASTEXITCODE
+        if ($codigo -eq 0) { return }
+        # 33: el servidor no permite continuar una descarga. Solo en ese caso se borra lo bajado y se empieza de cero.
+        if ($codigo -eq 33) { Remove-Item $temporal -Force -ErrorAction SilentlyContinue }
+        if ($i -lt $intentos) {
+            $mb = if (Test-Path $temporal) { [math]::Round((Get-Item $temporal).Length / 1MB) } else { 0 }
+            Write-Host "  Se corto la descarga (curl $codigo, $mb MB bajados). Reintento $i de $($intentos - 1) en $(10 * $i) s, desde donde quedo..."
+            Start-Sleep -Seconds (10 * $i)
+        }
+    }
+    throw "curl fallo al descargar $url (codigo $codigo). Revisar la conexion y volver a ejecutar: continua donde quedo."
+}
+
 function Get-Archivo([string]$url, [string]$destino, [string]$sha256) {
     if ((Test-Path $destino) -and (Get-FileHash $destino -Algorithm SHA256).Hash.ToLower() -eq $sha256) {
         Write-Host "[ok] $(Split-Path $destino -Leaf) ya esta descargado y verificado."
@@ -58,14 +82,7 @@ function Get-Archivo([string]$url, [string]$destino, [string]$sha256) {
     $temporal = "$destino.descarga"
     Write-Host "Descargando $url ..."
     if ($curl) {
-        # Reintenta cualquier corte de red y continua desde donde quedo (-C -): son archivos de varios GB.
-        & $curl.Source -L --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors -C - -o $temporal $url
-        if ($LASTEXITCODE -ne 0) {
-            # Si no se pudo continuar la descarga anterior, una vez mas desde cero.
-            Remove-Item $temporal -Force -ErrorAction SilentlyContinue
-            & $curl.Source -L --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors -o $temporal $url
-            if ($LASTEXITCODE -ne 0) { throw "curl fallo al descargar $url (codigo $LASTEXITCODE). Revisar la conexion y volver a ejecutar: continua donde quedo." }
-        }
+        Invoke-DescargaCurl $url $temporal
     } else {
         Invoke-WebRequest $url -OutFile $temporal -UseBasicParsing -TimeoutSec 7200
     }
@@ -123,7 +140,9 @@ function Get-GpuNvidia {
         $c = Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
         if (Test-Path $c) { $smi = $c } else { return $null }
     }
-    try { $linea = & $smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits 2>$null | Select-Object -First 1 } catch { return $null }
+    # Se lee toda la salida y despues la primera linea: con "| Select-Object -First 1", PowerShell 5.1 corta el
+    # pipeline y mata a nvidia-smi antes de que termine; $LASTEXITCODE queda en -1 y la placa no se detectaba.
+    try { $linea = @(& $smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits 2>$null)[0] } catch { return $null }
     if ($LASTEXITCODE -ne 0 -or -not $linea) { return $null }
     $c = $linea -split ',\s*'
     $mem = 0; [void][int]::TryParse($c[1], [ref]$mem)

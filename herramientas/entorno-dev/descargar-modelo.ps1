@@ -41,6 +41,31 @@ function Test-Archivo($a, [string]$ruta) {
 }
 
 $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+
+# Descarga con curl y, ante un corte de red, sigue desde donde quedo: son archivos de varios GB. Cada reintento es un
+# curl nuevo con -C - (continua desde el tamano del archivo). No se usa --retry de curl: si ya escribio datos, al
+# reintentar descarta lo bajado en esa llamada y empieza de nuevo.
+function Invoke-DescargaCurl([string]$url, [string]$temporal) {
+    # Con 'Stop', PowerShell 5.1 puede convertir el mensaje de error de curl en excepcion y cortar los reintentos.
+    $ErrorActionPreference = 'Continue'
+    $intentos = 8
+    for ($i = 1; $i -le $intentos; $i++) {
+        # --speed-limit/--speed-time: si la conexion queda colgada (un minuto sin datos, por ejemplo al cambiar de
+        # red), curl corta y se reintenta.
+        & $curl.Source -L --fail --silent --show-error --speed-limit 1 --speed-time 60 -C - -o $temporal $url
+        $codigo = $LASTEXITCODE
+        if ($codigo -eq 0) { return }
+        # 33: el servidor no permite continuar una descarga. Solo en ese caso se borra lo bajado y se empieza de cero.
+        if ($codigo -eq 33) { Remove-Item $temporal -Force -ErrorAction SilentlyContinue }
+        if ($i -lt $intentos) {
+            $mb = if (Test-Path $temporal) { [math]::Round((Get-Item $temporal).Length / 1MB) } else { 0 }
+            Write-Host "  Se corto la descarga (curl $codigo, $mb MB bajados). Reintento $i de $($intentos - 1) en $(10 * $i) s, desde donde quedo..."
+            Start-Sleep -Seconds (10 * $i)
+        }
+    }
+    throw "curl fallo al descargar $url (codigo $codigo). Revisar la conexion y volver a ejecutar: continua donde quedo."
+}
+
 foreach ($a in $archivos) {
     $destino = Join-Path $Carpeta $a.Destino
     New-Item -ItemType Directory -Force (Split-Path $destino) | Out-Null
@@ -52,14 +77,7 @@ foreach ($a in $archivos) {
     $temporal = "$destino.descarga"
     Write-Host "Descargando $url ..."
     if ($curl) {
-        # Reintenta cualquier corte de red y continua desde donde quedo (-C -): son archivos de varios GB.
-        & $curl.Source -L --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors -C - -o $temporal $url
-        if ($LASTEXITCODE -ne 0) {
-            # Si no se pudo continuar la descarga anterior, una vez mas desde cero.
-            Remove-Item $temporal -Force -ErrorAction SilentlyContinue
-            & $curl.Source -L --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors -o $temporal $url
-            if ($LASTEXITCODE -ne 0) { throw "curl fallo al descargar $url (codigo $LASTEXITCODE). Revisar la conexion y volver a ejecutar: continua donde quedo." }
-        }
+        Invoke-DescargaCurl $url $temporal
     } else {
         Invoke-WebRequest $url -OutFile $temporal -UseBasicParsing -TimeoutSec 3600
     }
