@@ -232,9 +232,16 @@ Sirve si no tenés acceso a la PC de desarrollo. Hace falta internet durante tod
      [Environment]::SetEnvironmentVariable('PATH', "$env:LOCALAPPDATA\Microsoft\dotnet;" + [Environment]::GetEnvironmentVariable('PATH','User'), 'User')
      ```
    - Cerrá y abrí PowerShell. `dotnet --version` tiene que mostrar `10.0.xxx`.
-2. **Traer el repositorio** a `C:\AcademIA-repo`: con `git clone` de la rama de trabajo, o copiando la carpeta con
+2. **Traer el repositorio** a `C:\AcademIA-repo`: con `git clone` (rama `main`), o copiando la carpeta con
    `robocopy`. **Agregar la carpeta `Proyecto UCSE`**, que no está en git, en `C:\AcademIA-repo\Proyecto UCSE`. Hay
    que copiarla aparte, también con robocopy, porque tiene rutas largas.
+   - **Respetar la estructura:** los instaladores buscan
+     `Proyecto UCSE\sistema_completo_2026\SISTEMA INVESTIGACION\...`. Si lo que hay es `sistema_completo_2026.zip`,
+     descomprimirlo **dentro de una carpeta `sistema_completo_2026`** (el zip trae `SISTEMA INVESTIGACION` en la raíz,
+     sin esa carpeta). Comprobarlo con:
+     ```powershell
+     Test-Path "C:\AcademIA-repo\Proyecto UCSE\sistema_completo_2026\SISTEMA INVESTIGACION\_ base de datos\investiga_20261130.sql"   # True
+     ```
 3. **Instalar:**
    ```powershell
    cd C:\AcademIA-repo
@@ -245,8 +252,8 @@ Sirve si no tenés acceso a la PC de desarrollo. Hace falta internet durante tod
    - **Atajo opcional:** el caché de vectores de la PC de desarrollo (`C:\AcademIA\datos\embeddings\cache-bge-m3.bin`, unos
      22 MB) se puede pasar en un pendrive y agregar `-CacheEmbeddings <ruta del archivo>`. La primera indexación baja de
      unas 2 horas a minutos.
-4. **Primera indexación:** la tarea la hace sola y, sin el caché, tarda unas **2 horas**, porque calcula los vectores de
-   cero. Seguila con `reporte-ingesta.bat`, como en el paso 3.4. La PC no tiene que suspenderse mientras tanto.
+4. **Primera indexación:** la tarea la hace sola y, sin el caché, tarda **entre 1 y 2 horas** según el procesador
+   (unos 85 minutos con un i5-11400F, 2 h 15 min con un i5-1035G1), porque calcula los vectores de cero. Seguila con `reporte-ingesta.bat`, como en el paso 3.4. La PC no tiene que suspenderse mientras tanto.
 
 ---
 
@@ -263,7 +270,7 @@ Hacé todas las comprobaciones en una **consola nueva**. Si algo no da lo espera
 | 4 | `C:\AcademIA\ingestor\reporte-ingesta.bat` | 73 indexados, ninguno con error |
 | 5 | `C:\AcademIA\ingestor\consultar-indice.bat "existe alguna investigacion sobre turismo rural"` | Proyectos 79, 112 y 128 con enlaces |
 | 6 | `& C:\AcademIA\ingestor\Academia.Ingestor.exe --piloto` | `criterios de aceptacion OK; ... 39/39; ... 5/5` |
-| 7 | Prueba del chat (abajo) | Respuesta en castellano con citas [n], en 1 a 3 minutos |
+| 7 | Prueba del chat (abajo) | Respuesta en castellano con citas [n]: en 1 a 3 minutos en CPU; con placa NVIDIA, en 3 a 12 segundos |
 | 8 | `powershell -ExecutionPolicy Bypass -File C:\AcademIA-repo\herramientas\pruebas\probar-chat.ps1` | 10 casos, 0 con error. Deja el reporte en `C:\AcademIA\datos\reportes` |
 | 9 | Abrir un enlace de la respuesta del chat | El PDF se abre en el navegador, en la página citada |
 | 10 | **Reiniciar la PC**, iniciar sesión, esperar 2 minutos y repetir 1, 2 y 3 | Todo arranca solo |
@@ -307,12 +314,13 @@ disparo".
 | El antivirus o SmartScreen borra o bloquea `llama-server.exe`, `mariadbd.exe` o `micromamba.exe` | Programas descargados, sin firma conocida por el antivirus | Permitirlos o agregar `C:\AcademIA` como excepción, y volver a ejecutar el instalador |
 | `MariaDB no respondio en el puerto 3306` o error de clave de root | El puerto 3306 lo usa otro MySQL (Wamp, XAMPP) | Detener ese MySQL y repetir. O, si se va a usar el MySQL del sitio: instalar con `-MySqlDelSitio "..."` (ver README, "Prueba con el sitio PHP de UCSE") |
 | `PostgreSQL ... no respondio` o el puerto 5432 está ocupado | Hay otro PostgreSQL instalado | Detener su servicio (`services.msc`, "postgresql-...") y repetir |
-| `El hash de ... no coincide` o se cortó una descarga | Conexión inestable o archivo incompleto | Volver a ejecutar el instalador: el archivo incompleto se borra y se descarga de nuevo |
+| `El hash de ... no coincide` o se cortó una descarga | Conexión inestable o archivo incompleto | Ante un corte (también al cambiar de wifi a cable), los modelos se reintentan solos y siguen desde donde quedaron. Si igual se corta, volver a ejecutar el instalador: continúa la descarga; si el hash no coincide, el archivo se borra y se descarga de nuevo |
+| `No se encontro el dump: ...\Proyecto UCSE\sistema_completo_2026\...` | La carpeta `Proyecto UCSE` tiene otra estructura (por ejemplo, el zip se descomprimió sin la carpeta `sistema_completo_2026`) | Dejar `SISTEMA INVESTIGACION` dentro de `Proyecto UCSE\sistema_completo_2026` (ver camino B, paso 2) y repetir |
 | `SIN ACCESO` a github.com, huggingface.co o conda.anaconda.org | La red institucional bloquea | Usar el kit (camino A), pedir la excepción, o instalar con otra red |
 | Falla `VCRUNTIME140.dll` o `MSVCP140.dll` | Falta el runtime de Visual C++ | Volver a ejecutar `instalar-demo.ps1`: copia esas DLL junto a cada programa. Como alternativa, con administrador, instalar el "Visual C++ Redistributable 2015-2022 x64" de Microsoft |
 | Robocopy o el Explorador fallan con algunos PDF, o "la ruta es demasiado larga" | Pasa el límite de 260 caracteres | Repositorio en una ruta corta (`C:\AcademIA-repo`, 50 caracteres como máximo) y copiar con `robocopy` |
 | `/api/estado` responde 503 "Índice no disponible" | PostgreSQL detenido | `powershell -ExecutionPolicy Bypass -File C:\AcademIA\scripts\iniciar-bases.ps1` |
-| La PC tiene placa NVIDIA pero el chat sigue tardando minutos | El modelo arrancó en la CPU: falta el driver, es anterior a 527.41, o la versión CUDA no se instaló | Ver el motivo en `C:\AcademIA\logs\academia-inicio.log` y qué quedó andando en `C:\AcademIA\llm\modelo-activo.json`. Actualizar el driver de NVIDIA (pide administrador), volver a ejecutar `instalar-demo.ps1` y reiniciar la tarea |
+| La PC tiene placa NVIDIA pero el chat sigue tardando minutos | El modelo arrancó en la CPU: falta el driver, es anterior a 527.41, la versión CUDA no se instaló, u otro programa ocupaba la memoria de la placa al iniciar (juegos, Wallpaper Engine) | Ver el motivo en `C:\AcademIA\logs\academia-inicio.log` y qué quedó andando en `C:\AcademIA\llm\modelo-activo.json`. Si falta `C:\AcademIA\llm\llama.cpp-cuda`, volver a ejecutar `instalar-demo.ps1` (actualizar antes el driver si hace falta; pide administrador). Cerrar los programas que usan la placa y reiniciar la tarea. Qwen3-8B ocupa ~6 GB de los 8 GB de la placa |
 | `/api/chat` responde 503 "Modelo de lenguaje no disponible" | El modelo local no está corriendo o se quedó sin memoria | `powershell -ExecutionPolicy Bypass -File C:\AcademIA\scripts\iniciar-modelo-local.ps1`. Si no arranca, ver `C:\AcademIA\logs\llama-server.log`; cerrar programas para liberar memoria (necesita ~5 GB) |
 | El chat tarda más de 3 minutos | Procesador ocupado (por ejemplo, la primera indexación) o PC más lenta | Esperar a que termine la indexación. Para acelerar: en `C:\AcademIA\api\appsettings.json`, bajar `Chat:MaxFragmentos` a 3 y reiniciar la tarea |
 | `reporte-ingesta.bat` muestra informes pendientes durante mucho tiempo | Primera indexación sin caché (~2 h) | Es normal en el camino B. No suspender la PC |

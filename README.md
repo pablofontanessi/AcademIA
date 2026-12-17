@@ -1069,9 +1069,30 @@ que en CPU.**
 | Placa simulada que carga bien | La versión CUDA acepta las opciones de la placa: 2 consultas a la vez, 8.192 tokens cada una |
 | Descarga de la versión CUDA y Qwen3-8B | Verificadas con su SHA-256. Ahora las descargas se reintentan ante cortes y continúan donde quedaron |
 
-Lo que no se puede probar acá: la velocidad real en la placa. **Estimado para una RTX 3060 Ti (8 GB):** Qwen3-8B
-lee ~2.000 a 3.000 tokens/s y escribe ~60 a 75 tokens/s, unos **5 a 6 segundos por respuesta** (contra 1 a 4 minutos
-en esta PC). Con la placa, el procesador y la RAM pesan poco: un i5 de 10.ª generación y 16 GB alcanzan.
+**Probado en la PC con placa (16/12/2026): i5-11400F, 16 GB, RTX 3060 Ti de 8 GB, driver 616.92, Windows 10 Pro.**
+Instalada por el camino B (desde cero, sin kit) con `instalar-demo.ps1 -SitioLocal`.
+
+| Medición (`medir-modelo-local.ps1`, ~2.300 tokens de entrada y 300 de salida) | CPU, Qwen3-4B (PC de desarrollo) | Placa, Qwen3-8B |
+|---|---:|---:|
+| Lectura | 39 tokens/s | ~2.370 tokens/s |
+| Escritura | 11 tokens/s | ~63 tokens/s |
+| Respuesta típica | 1 a 3 min | **~6 s** |
+
+Coincide con lo estimado antes de probarlo (2.000 a 3.000 tokens/s de lectura, 60 a 75 de escritura, 5 a 6 s). Carga
+del modelo: 11 s. Ocupa ~6 GB de los 8 GB de la placa y ~1,3 GB de RAM. Los tiempos de `probar-chat.ps1` están en
+"Resultados con el modelo local en la placa", más abajo.
+
+Problemas que aparecieron en esa PC y se corrigieron:
+- **La placa no se detectaba:** `instalar-modelo-local.ps1` leía la salida de `nvidia-smi` con `| Select-Object -First 1`,
+  y en PowerShell 5.1 eso corta el programa antes de que termine: `$LASTEXITCODE` quedaba en -1 (9 de cada 10 veces) y
+  se instalaba solo lo de CPU, sin avisar. Ahora se lee toda la salida y se toma la primera línea.
+- **Una descarga cortada empezaba de cero:** al cambiar de wifi a cable, curl falló y el script borró 1,2 GB ya bajados.
+  Ahora cada reintento es un curl nuevo con `-C -` (el `--retry` propio de curl también descarta lo bajado en esa
+  llamada), hasta 8 intentos con espera creciente, y se corta una conexión colgada (un minuto sin datos). Probado
+  cortando curl dos veces a mitad de una descarga: siguió desde donde quedó y el SHA-256 coincidió.
+
+Con la placa, el procesador y la RAM pesan poco, pero conviene cerrar juegos y programas que usan la placa (Wallpaper
+Engine, por ejemplo): si al iniciar no queda memoria de video, el modelo arranca en la CPU.
 
 ### Modelo en la nube (Claude)
 
@@ -1143,6 +1164,31 @@ mismo texto por el solapamiento entre fragmentos consecutivos.
 para leer), o usar un modelo de 3B. Una placa de video NVIDIA lo lleva a pocos segundos (ver "Modelo local con placa
 de video NVIDIA"). Con Claude en la nube también serían segundos.
 
+### Resultados con el modelo local en la placa (Qwen3-8B, RTX 3060 Ti)
+
+Mismas 10 consultas de `probar-chat.ps1`, 16/12/2026, con los 73 informes indexados. 10 casos, 0 con error.
+
+| Caso | Qwen3-4B en CPU (PC de desarrollo) | Qwen3-8B en la placa | Tokens (entrada + salida) |
+|---|---:|---:|---:|
+| CU-01 turismo rural | 160 s | 7,8 s | 2.746 + 473 |
+| CU-01 ludopatía en adolescentes | 102 s | 3,3 s | 1.649 + 173 |
+| CU-01 diferencia de sueldos | 31 s | 2,6 s | 781 + 153 |
+| CU-03 vulnerabilidades de Windows | 93 s | 3,3 s | 2.068 + 161 |
+| CU-03 aislamiento y comercios | 86 s | 3,1 s | 1.574 + 166 |
+| CU-02 violencia, filtro Psicología | 106 a 129 s | 5,0 s | 2.018 + 278 |
+| Seguimiento ("¿y qué metodología usó el de Ramona?") | 118 s | 5,0 s | 3.088 + 232 |
+| Dos preguntas sin respuesta | 0,2 a 0,4 s | 0,1 s | sin llamar al modelo |
+| CU-04 resumen del proyecto 131 | 69 s | 5,8 s | 932 + 334 |
+
+La primera consulta después de iniciar tarda un poco más (12 s la de turismo rural). Las respuestas largas (~470
+tokens) tardan 8 a 12 s.
+
+**Calidad:** mejor que Qwen3-4B. Da el año y la carrera de cada proyecto, el seguimiento entendió que "el de Ramona" es
+el proyecto 112 y respondió con su metodología (página 47), el resumen respeta los cuatro títulos y, en CU-02, avisa
+que el proyecto 126 no tiene informe final cargado (dato de la ficha, citado). Para revisar: en turismo rural suma el
+proyecto 114 a partir de un fragmento de su bibliografía y le atribuye temas que ese fragmento probablemente no dice; en
+la consulta sobre Windows presenta como propias de Windows definiciones generales de vulnerabilidad del marco teórico.
+
 ## Pendientes generales
 
 - [x] Push de la rama `fase1/ingesta`.
@@ -1162,7 +1208,10 @@ de video NVIDIA"). Con Claude en la nube también serían segundos.
 - [x] Fase 2: API de búsqueda (búsqueda, proyecto, relacionados, contexto, páginas, filtros), integrada a la instalación.
 - [x] Fase 3: chat con modelo configurable (local o nube), probado en local con Qwen3-4B.
 - [x] Fase 3: soporte para placa NVIDIA (CUDA + Qwen3-8B), con respaldo automático a CPU. Probado sin placa.
-- [ ] Fase 3: en la PC con RTX 3060 Ti, medir con `medir-modelo-local.ps1` y comparar la calidad con `probar-chat.ps1`.
+- [x] Fase 3: en la PC con RTX 3060 Ti, medir con `medir-modelo-local.ps1` y comparar la calidad con `probar-chat.ps1` (~6 s por respuesta).
+- [x] Instalación desde cero (camino B) en la PC con RTX 3060 Ti: 73 informes indexados, piloto 39/39 y 5/5.
+- [ ] En la PC con RTX 3060 Ti: reiniciar y comprobar que todo arranque solo y que el modelo siga en la placa.
+- [x] Fusionar `fase2/api` a `main`.
 - [ ] Fase 3: probar con Claude (`Chat:Proveedor = nube`, requiere créditos de API) y comparar con `probar-chat.ps1`.
 - [ ] Fase 3: decidir el modelo definitivo (calidad, tiempo de respuesta, costo y privacidad).
 - [ ] Integrar el chat al sitio PHP: ver [docs/INTEGRACION-CHAT-PHP.md](docs/INTEGRACION-CHAT-PHP.md) (~3 a 5 días).
